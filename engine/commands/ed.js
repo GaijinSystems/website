@@ -3,6 +3,7 @@
    Written from its manual page: addresses, a i c d p n l = s g v m t j k u w r e f q Q h H. */
 (function(P){
 'use strict';
+function v7ed(){return P.profile.v7||P.profile.bsd43} /* V7's ed.c; 4.3BSD's bin/ed.c is the same program */
 
 function old(){return P.profile.year<1990} /* n, h and H came later */
 /* V7's encryption (ed's x and -x): the key goes through makekey, which is crypt(3) of its first eight characters with its first two as the
@@ -140,7 +141,7 @@ function Ed(name,xflag){
     var a=address(s,st),b=a,given=a===null?0:1;
     while(s.charAt(st.i)===','||s.charAt(st.i)===';'){
       var sep=s.charAt(st.i++);
-      if(a===null&&given===0){if(P.profile.v7)fail('unknown command');a=sep===','?1:dot;b=buf.length;given=2} /* V7's has no , or ; standing for the whole buffer */
+      if(a===null&&given===0){if(v7ed())fail('unknown command');a=sep===','?1:dot;b=buf.length;given=2} /* V7's has no , or ; standing for the whole buffer */
       else a=b;
       if(sep===';')dot=a;
       var n=address(s,st);
@@ -182,7 +183,7 @@ function Ed(name,xflag){
   }
   function loadFile(f){
     var n=P.unread(P.named(f));
-    if(!n||n.type==='d'||n.prot)fail('cannot open input file',P.profile.v7?f:undefined);
+    if(!n||n.type==='d'||n.prot)fail('cannot open input file',v7ed()?f:undefined);
     if(perm){var pt=crblock(perm,P.bytes(n),0).split('\n');if(pt[pt.length-1]==='')pt.pop();return pt} /* read with the key: its bytes turned back */
     return P.text(n);
   }
@@ -331,7 +332,7 @@ function Ed(name,xflag){
         if(c==='e'&&dirty&&!warned){warned=true;fail('warning: file modified')}
         var en=arg||file;
         if(!en)fail('no current filename');
-        if(P.profile.v7){buf=[];dot=0;file=en;dirty=false;marks={};undo=null} /* V7: filename(), then init() empties the buffer before the file is opened */
+        if(v7ed()){buf=[];dot=0;file=en;dirty=false;marks={};undo=null} /* V7: filename(), then init() empties the buffer before the file is opened */
         L=loadFile(en);
         buf=wrap(L);dot=buf.length;file=en;dirty=false;marks={};undo=null;
         P.typeLine(String(bytes(L)));
@@ -347,7 +348,7 @@ function Ed(name,xflag){
       case 'Q':done=true;return;
       case 'h':if(old())fail('unknown command');if(lastErr)P.typeLine(lastErr);return;
       case 'H':if(old())fail('unknown command');verbose=!verbose;if(verbose&&lastErr)P.typeLine(lastErr);return;
-      case 'x':if(!P.profile.v7)fail('unknown command'); /* V7's: encryption, its key read with the echo off */
+      case 'x':if(!v7ed())fail('unknown command'); /* V7's: encryption, its key read with the echo off */
         if(r.given||arg)fail('unknown command');
         P.typeLine('Entering encrypting mode!');askKey();
         return;
@@ -405,7 +406,7 @@ P.command({names:['ed'],path:'/bin',
     'on later systems only: n prints with numbers, h explains the last ? and H always explains.'],bugs:[
     'there is no prompt. there is no help. when you are wrong it says ?, and it is your job to know why.']},
   run:function(a){
-    if(!P.profile.v7){Ed(a[0]);return}
+    if(!v7ed()){Ed(a[0]);return}
     var x=false; /* V7's options first: - (no counts), -q, -x (the key, asked for at once) */
     while(a.length&&a[0].charAt(0)==='-'){if(a[0].charAt(1)==='x')x=true;a=a.slice(1)}
     Ed(a[0],x);

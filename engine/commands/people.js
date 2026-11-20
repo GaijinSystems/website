@@ -27,10 +27,11 @@ P.command({names:['who'],path:'/bin',
   man:{what:'who is on the system',syn:'who [ am i ]',desc:[
     'lists everyone logged in: name, terminal, and the time they arrived. who am i lists only you.']},
   run:function(a){
-    if(P.profile.v7){ /* V7's who.c putline(): "%-8.8s %-8.8s" and the time straight after; who am i (any two words): only this terminal's */
-      var row=function(n,l,d){return n.slice(0,8).padEnd(8)+' '+l.padEnd(8)+P.short(d)};
-      if(a.length===2){P.typeLine(row(P.st.user,'tty0',P.st.login));return}
-      P.say([row(P.st.owner,'console',P.fileDate),row(P.st.user,'tty0',P.st.login)]);
+    if(P.profile.v7||P.profile.bsd43){ /* V7's who.c putline(): "%-8.8s %-8.8s" and the time straight after; who am i (any two words): only this terminal's.
+                                           4.3BSD's is the same, on tty02, and puts the host's name and a ! before who am i's line */
+      var row=function(n,l,d){return n.slice(0,8).padEnd(8)+' '+l.padEnd(8)+P.short(d)},tt=P.profile.v7?'tty0':'tty02';
+      if(a.length===2){P.typeLine((P.profile.v7?'':P.st.hostname+'!')+row(P.st.user,tt,P.st.login));return}
+      P.say([row(P.st.owner,'console',P.fileDate),row(P.st.user,tt,P.st.login)]);
       return;
     }
     var me=P.st.user.padEnd(9)+(P.profile.csh?'tty02    ':'tty0     ')+P.short(P.st.login);
@@ -63,6 +64,18 @@ P.command({names:['date'],path:'/bin',
         var nd=new Date(1900+yr,mon-1,day,hour,mins,secs);
         if(!P.isRoot()){P.typeLine('date: no permission');d=nd;P.status(1)} /* the clock stays as it is; root's is the machine's, and stays too */
       }
+    }
+    if(P.profile.bsd43){ /* 4.3BSD's date.c: date [-n] [-u] [yymmddhhmm[.ss]]; only the super-user may set the clock, anyone else is told so,
+                            and the date is shown either way. root's setting is taken and the machine's clock goes on as it was */
+      var A=a.slice(),u=false;
+      while(A.length&&A[0].charAt(0)==='-'){
+        if(/[^nu]/.test(A[0].slice(1))){P.typeLine('usage: date [-n] [-u] [yymmddhhmm[.ss]]','err');P.status(1);return}
+        if(/u/.test(A[0]))u=true;
+        A.shift();
+      }
+      if(A.length>1){P.typeLine('usage: date [-n] [-u] [yymmddhhmm[.ss]]','err');P.status(1);return}
+      if(u){z='GMT';d=new Date(d.getTime()+d.getTimezoneOffset()*6e4)}
+      if(A.length&&!P.isRoot()){P.typeLine('You are not superuser: date not set','err');P.status(1)}
     }
     P.typeLine(P.dateLine(d,z));
   }});

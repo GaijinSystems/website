@@ -241,7 +241,8 @@ function flagged(){ /* printflg() for each name namscan() walks, in order: expor
   return N.map(function(k){return (EXPORTED[k]?'export ':'')+(R[k]?'readonly ':'')+k});
 }
 /* V7's readonly (xec.c SYSRDONLY): each name marked, after which an assignment to it fails ("is read only"); none, the same list as export's */
-P.command({names:['readonly'],noHelpFlag:true,enabled:function(p){return p.v7},run:function(a,raw,words){
+P.command({names:['readonly'],noHelpFlag:true,enabled:function(p){return p.v7||p.bsd43},run:function(a,raw,words){
+  if(!P.bourne.sh()&&P.profile.bsd43){P.typeLine(P.profile.notFound.replace('%s',words[0]),'err');return} /* 4.3BSD: sh's (V7's), not csh's */
   var W=words.slice(1);
   if(!W.length){P.say(flagged());return}
   for(var i=0;i<W.length;i++){
