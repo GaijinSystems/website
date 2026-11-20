@@ -174,6 +174,7 @@ var F=[
 "You can't go home again, unless you set $HOME",
 "You are in a maze of twisty little passages, all alike."
 ];
+P.fortunes=F; /* /usr/games/lib/fortunes, which fs.js shows as that file */
 P.command({names:['fortune'],run:function(){
   /* srand(getpid()+(int)((t>>16)+t)). The terminal has no process ids, so one is made up. */
   var t=Math.floor(Date.now()/1000),pid=Math.floor(Math.random()*30000);

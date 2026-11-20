@@ -7,7 +7,7 @@
 
 function cmd(name,what,syn,desc,run,noH){ /* desc: a line, a list of lines, or function(profile) giving [syn, lines] where the page differs by machine */
   var man=typeof desc==='function'?function(pr){var o=desc(pr);return {what:what,syn:o[0]||syn,desc:o[1]}}:{what:what,syn:syn,desc:[].concat(desc)};
-  P.command({names:[name],path:'/bin',noHelpFlag:!!noH,man:man,run:run});
+  P.command({names:[name],path:'/bin',noHelpFlag:typeof noH==='function'?noH:!!noH,man:man,run:run}); /* noH(profile): where -h is the program's own */
 }
 function nameOf(p){return P.nameOf(p)}
 function operands(a){return a.filter(function(x){return x.charAt(0)!=='-'})}
@@ -27,6 +27,15 @@ cmd('touch','make a file, or update its time','touch file ...','makes each file 
 cmd('mkdir','make a folder','mkdir dir ...','makes each folder named.',function(a){
   var F=operands(a);
   if(!F.length){P.typeLine(P.profile.perror?'usage: mkdir directory ...':'mkdir: arg count','err');return}
+  if(P.profile.v7){ /* V7's mkdir.c: access(parent/., 02) first ("cannot access"), then mknod ("cannot make directory"), 0777 less the umask */
+    a.forEach(function(x){
+      var sl=x.lastIndexOf('/'),pname=x.slice(0,sl+1)+'.',abs=P.norm(x),up=P.find(sl>=0?P.norm(x.slice(0,sl+1)||'/'):P.st.cwd,true);
+      if(!up||up.type!=='d'||!P.mayPut(up)){P.typeLine('mkdir: cannot access '+pname,'err');return}
+      if(P.find(abs,true,false,true)){P.typeLine('mkdir: cannot make directory '+x,'err');return}
+      P.put(abs,'d',{owner:P.st.user,date:P.now(),mode:P.newMode('d')});
+    });
+    return;
+  }
   F.forEach(function(x){
     var abs=P.norm(x),there=P.find(abs,true);
     if(there&&P.profile.perror){P.typeLine('mkdir: '+x+': File exists','err');return}
@@ -36,6 +45,22 @@ cmd('mkdir','make a folder','mkdir dir ...','makes each folder named.',function(
 });
 cmd('rmdir','remove an empty folder','rmdir dir ...','removes each folder named, if it is empty.',function(a){
   if(!a.length){P.typeLine(P.profile.perror?'usage: rmdir directory ...':'rmdir: arg count','err');return}
+  if(P.profile.v7){ /* V7's rmdir.c, in its order: there, a folder, not the current one, readable, empty, not . or .., and the folder
+                        it is in writable (access(name/.., 02): "no permission"), then the unlink */
+    a.forEach(function(x){
+      var n=P.find(x,true),at=n&&P.pathOf(n),np=x.slice(x.lastIndexOf('/')+1);
+      if(!n){P.typeLine('rmdir: '+x+' non-existent','err');return}
+      if(n.type!=='d'){P.typeLine('rmdir: '+x+' not a directory','err');return}
+      if(P.st.cwd===at){P.typeLine('rmdir: cannot remove current directory','err');return}
+      if(n.prot||!P.may(n,'r')){P.typeLine('rmdir: '+x+' unreadable','err');return}
+      if(Object.keys(n.kids).length){P.typeLine('rmdir: '+x+' not empty','err');return}
+      if(np==='.'||np==='..'){P.typeLine('rmdir: cannot remove . or ..','err');return}
+      if(n===P.root||!P.mayPut(n.parent)){P.typeLine('rmdir: '+x+': no permission','err');return}
+      if(P.inUse(at)){P.typeLine('rmdir: '+x+' not removed','err');return} /* where su left you */
+      delete n.parent.kids[n.name];
+    });
+    return;
+  }
   a.forEach(function(x){
     var n=P.find(x,true),at=n&&P.pathOf(n);
     if(!n){P.oops('rmdir',x,n,'rmdir: '+x+' non-existent');return}
@@ -149,6 +174,7 @@ cmd('cp','copy a file','cp file1 file2','copies file1 to file2, or into file2 if
   var n=P.unread(P.find(a[0])); /* a file its mode does not let you read: as a locked one */
   if(!n||n.type==='d'||n.prot){P.oops('cp',a[0],n,'cp: cannot open '+a[0]);return}
   var to=target(a[1],a[0]);
+  if(P.profile.v7&&P.find(to,true)===n){P.typeLine('cp: cannot copy file to itself.','err');return} /* V7's cp.c: the same device and i-number */
   if(P.immutable(to,true)){P.notPermitted('cp',named(to,a));return} /* Debian's immutable attribute */
   if(!P.writeFile(to,P.text(n),false))P.oopsW('cp',a[1],'cp: cannot create '+a[1]);
 });
@@ -156,6 +182,7 @@ cmd('mv','move or rename a file','mv file1 file2','renames file1 to file2, or mo
   if(P.profile.bash){gnuMv(a);return}
   if(a.length<2){P.typeLine(P.profile.perror?"usage: mv [-if] f1 f2 or mv [-if] f1 ... fn d1 (`fn' is a file or directory)":'usage: mv f1 f2; or mv d1 d2; or mv f1 ... fn d1');return}
   var n=P.find(a[0],true,false,true),from=P.norm(a[0]),to=target(a[1],a[0]),there=P.find(to,true,false,true); /* a symbolic link moves as itself */
+  if(P.profile.v7&&n&&!n.prot&&n.type!=='d'&&there===n){P.typeLine('mv: '+a[0]+' and '+named(to,a)+' are identical','err');return} /* V7's mv.c: the same device and i-number */
   if(n&&!n.prot&&there&&there!==n&&P.unwritable(there)&&P.stdin()===null){ /* a file there it may not write, and the keyboard
     to ask: V7's mv: f: 444 mode, 4.3BSD's override protection 444 for f?, System V's (SVR4's mv.c) mv: f: 444 mode? Only a y goes on */
     var tn=named(to,a),o=P.octMode(there);
@@ -412,6 +439,7 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     sys5?'-s   error messages about files that do not exist or cannot be read are suppressed.':'-s   silent mode: nothing is printed (except error messages), only the status.'].concat(bsd?[
     '-h   do not print filename headers with output lines.']:[])];
 },function(a,raw,words){
+  if(P.profile.v7){v7grep(words.slice(1));return}
   var o=grepOpts(words.slice(1),false),re;
   if(!o)return;
   var fl=o.fl,rest=o.rest,pats=o.pats;
@@ -473,7 +501,54 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     if(scan(P.text(nd),x)&&quiet&&gnu)stop=true;
   })});
   P.queue(function(){P.status(dead||bad&&!(gnu&&quiet&&total)?2:total?0:1)}); /* after its messages, which would make it 1 */
-});
+},function(p){return p.v7}); /* V7's grep has a -h of its own */
+function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -h -s -v -b -l -c -n and -e; no pattern, status 2 and nothing said */
+  var i=0,fl={},re;
+  function st(n){P.queue(function(){P.status(n)})}
+  for(;i<w.length&&w[i].charAt(0)==='-';i++){
+    var c=w[i].charAt(1);
+    if(c==='e'){i++;break}
+    if(!c||'yhsvblcn'.indexOf(c)<0){P.typeLine('grep: unknown flag','err');st(2);return} /* errexit */
+    fl[c]=true;
+  }
+  if(i>=w.length){st(2);return}
+  var pat=w[i],F=w.slice(i+1),nfile=F.length;
+  if(fl.y){ /* each small letter outside [ ] becomes [Xx] */
+    var y='';
+    for(var k=0;k<pat.length;){
+      var ch=pat.charAt(k);
+      if(ch==='\\'){y+=ch;k++;if(k<pat.length)y+=pat.charAt(k++)}
+      else if(ch==='['){while(k<pat.length&&pat.charAt(k)!==']')y+=pat.charAt(k++)}
+      else if(/[a-z]/.test(ch)){y+='['+ch.toUpperCase()+ch+']';k++}
+      else{y+=ch;k++}
+    }
+    pat=y;
+  }
+  try{re=grepSet({fl:'',rest:[pat],pats:null}).re}catch(e){P.typeLine('grep: RE error','err');st(2);return}
+  var succ=false,dead=false;
+  function scan(L,name){ /* execute(): each line; succeed() for each one that matches (or not, with -v) */
+    var tln=0,off=0,O=[];
+    for(var j=0;j<L.length;j++){
+      var l=L[j];off+=l.length+1;
+      if(re.test(l)===!!fl.v)continue;
+      succ=true;
+      if(fl.s)continue;
+      if(fl.c){tln++;continue}
+      if(fl.l){O.push(String(name));break}
+      O.push((nfile>1&&!fl.h?name+':':'')+(fl.b?Math.floor((off-1)/512)+':':'')+(fl.n?(j+1)+':':'')+l);
+    }
+    if(fl.c)O.push((nfile>1?name+':':'')+tln);
+    P.say(O);
+  }
+  if(!nfile){if(fl.l){st(1);return}P.input([],function(L){scan(L,null);P.status(succ?0:1)});return}
+  F.forEach(function(x){P.queue(function(){
+    if(dead)return;
+    var n=P.unread(P.find(x));
+    if(!n||n.prot){P.typeLine("grep: can't open "+x,'err');dead=true;return} /* errexit: grep stops there */
+    scan(n.type==='d'?[]:P.text(n),x);
+  })});
+  P.queue(function(){P.status(dead?2:succ?0:1)});
+}
 cmd('wc','count lines, words and characters','wc [ -lwc ] [ name ... ]',function(pr){
   if(pr.bash)return [null,['prints how many lines, words and characters, for each file and, for more than one, in total. with no file, reads standard input.','',
     '-c   print the byte counts',
@@ -703,7 +778,7 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
   from.split('').forEach(function(ch,i){if(!at.has(ch))at.set(ch,i)});
   function in1(ch){return at.has(ch)!==c}
   P.input([],function(L){ /* the input as one stream: a newline is a character like the rest (tr -cd 0-9 takes it away) */
-    var l=L.join('\n')+(L.length&&!L.open?'\n':''),out='',last=null;
+    var l=P.joined(L),out='',last=null;
     for(var i=0;i<l.length;i++){
       var ch=l.charAt(i);
       if(d&&in1(ch))continue;
@@ -728,11 +803,12 @@ cmd('tee','copy input to a file as well','tee [ -a ] file ...','prints what it r
   });
 });
 
+var MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 cmd('cal','print a calendar','cal [ month ] year',function(pr){ /* System V's (IRIX) cal with no argument: this month */
   return pr.year<1990?[null,['prints a month, or a whole year, of the real calendar. cal 9 1752 is worth a look.']]:
     ['cal [ [ month ] year ]',['prints a month, or a whole year, of the real calendar. with no argument, prints the current month. cal 9 1752 is worth a look.']];
 },function(a){
-  var MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  if(P.profile.v7){v7cal(a);return}
   /* day of the week of the first of a month, the way cal itself counts: Julian to September 1752, then Gregorian */
   function dow(y,m){
     var yy=m<3?y-1:y,mm=m<3?m+12:m,k=yy%100,j=Math.floor(yy/100),h;
@@ -745,7 +821,7 @@ cmd('cal','print a calendar','cal [ month ] year',function(pr){ /* System V's (I
     return [31,0,31,30,31,30,31,31,30,31,30,31][m-1];
   }
   function month(y,m,head){
-    var t=MN[m-1]+(head?' '+y:''),L=[' '.repeat(Math.max(0,Math.floor((20-t.length)/2)))+t, ' S  M Tu  W Th  F  S'],d=[],n=days(y,m),i;
+    var t=MONTHS[m-1]+(head?' '+y:''),L=[' '.repeat(Math.max(0,Math.floor((20-t.length)/2)))+t, ' S  M Tu  W Th  F  S'],d=[],n=days(y,m),i;
     for(i=0;i<dow(y,m);i++)d.push('  ');
     for(i=1;i<=n;i++){if(y===1752&&m===9&&i>2&&i<14)continue;d.push(String(i).padStart(2))}
     while(d.length)L.push(d.splice(0,7).join(' '));
@@ -763,6 +839,48 @@ cmd('cal','print a calendar','cal [ month ] year',function(pr){ /* System V's (I
   for(var q=1;q<=12;q++){O.push('');O=O.concat(month(yr,q,false))}
   P.say(O);
 });
+function v7cal(a){ /* V7's cal.c: cal month year, or cal year, the year as three months across */
+  var DW=' S  M Tu  W Th  F  S';
+  function number(x){return /^\d*$/.test(x)?+x:0} /* a character that is not a digit makes it 0 */
+  function jan1(y){var d=4+y+Math.floor((y+3)/4);if(y>1800){d-=Math.floor((y-1701)/100);d+=Math.floor((y-1601)/400)}if(y>1752)d+=3;return d%7}
+  function cal(m,y,S,p,w){ /* the month into the string S (an array of characters) from p, w a row */
+    var mon=[0,31,29,31,30,31,30,31,31,30,31,30,31],d=jan1(y),i,s;
+    switch((jan1(y+1)+7-d)%7){case 1:mon[2]=28;break;case 2:break;default:mon[9]=19}
+    for(i=1;i<m;i++)d+=mon[i];
+    d%=7;s=p+3*d;
+    for(i=1;i<=mon[m];i++){
+      if(i===3&&mon[m]===19){i+=11;mon[m]+=11}
+      if(i>9)S[s]=String(Math.floor(i/10));
+      s++;S[s++]=String(i%10);s++;
+      if(++d===7){d=0;s=p+w;p=s}
+    }
+  }
+  function pstr(S,at,n){var t='';for(var i=0;i<n;i++)t+=S[at+i]||' ';return t.replace(/ +$/,'')} /* the row, its trailing blanks gone */
+  if(!a.length){P.typeLine('usage: cal [month] year');return}
+  var S,i,j,y,L=[];
+  if(a.length===1){
+    y=number(a[0]);
+    if(y<1||y>9999){P.typeLine('Bad argument');return}
+    L.push('','','','\t\t\t\t'+y,'');
+    for(i=0;i<12;i+=3){
+      S=[];
+      L.push('\t '+MONTHS[i].slice(0,3)+'\t\t\t'+MONTHS[i+1].slice(0,3)+'\t\t       '+MONTHS[i+2].slice(0,3),DW+'   '+DW+'   '+DW);
+      cal(i+1,y,S,0,72);cal(i+2,y,S,23,72);cal(i+3,y,S,46,72);
+      for(j=0;j<6*72;j+=72)L.push(pstr(S,j,72));
+    }
+    L.push('','','');
+    P.say(L.map(P.detab)); /* the tabs as the line's XTABS sends them: spaces to each eighth column */
+    return;
+  }
+  var m=number(a[0]);
+  if(m<1||m>12){P.typeLine('Bad argument');return}
+  y=number(a[1]);
+  if(y<1||y>9999){P.typeLine('Bad argument');return}
+  S=[];cal(m,y,S,0,24);
+  L.push('   '+MONTHS[m-1]+' '+y,DW);
+  for(i=0;i<6*24;i+=24)L.push(pstr(S,i,24));
+  P.say(L);
+}
 cmd('sleep','wait a while','sleep seconds',function(pr){
   return [null,pr.bash?['waits for the sum of the times given. each is a number, which may have a fraction, and a suffix: s for seconds (the default), m minutes, h hours, d days. ctrl-c stops it early.']:['waits. ctrl-c stops it early.']];
 },function(a){
@@ -813,8 +931,7 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
   var T=P.teletype&&P.teletype();
   if(T){ /* V7 on a Teletype Model 33: the modes getty set for it (ANYP ECHO CRMOD XTABS LCASE CR1), told as V7's stty told them;
             lcase, echo, raw, cbreak, erase, kill and ek change the line; speed 0 hangs it up, which logs out */
-    var shown=function(c){return c<' '?'^'+String.fromCharCode(64+c.charCodeAt(0)):c}; /* a control character as stty shows it: ^H */
-    if(!a.length){P.say(['speed '+T.speed+' baud',"erase = '"+shown(T.erase)+"'; kill = '"+shown(T.kill)+"'",'even odd '+(T.raw?'raw ':'')+'-nl '+(T.echo?'echo ':'')+(T.lcase?'lcase ':'')+'-tabs '+(T.cbreak?'cbreak ':'')+'cr1']);return}
+    if(!a.length){P.say(['speed '+T.speed+' baud',"erase = '"+caret(T.erase)+"'; kill = '"+caret(T.kill)+"'",'even odd '+(T.raw?'raw ':'')+'-nl '+(T.echo?'echo ':'')+(T.lcase?'lcase ':'')+'-tabs '+(T.cbreak?'cbreak ':'')+'cr1']);return}
     var V7=/^(0|50|75|110|134|134\.5|150|200|300|600|1200|1800|2400|4800|9600|exta|extb|even|-even|odd|-odd|raw|-raw|cooked|nl|-nl|echo|-echo|tabs|-tabs|cbreak|-cbreak|cr[0-3]|tab[0-2]|nl[0-3]|ff[01]|bs[01]|33|tty33|37|tty37|05|vt05|tn|tn300|ti|ti700|tek|ek|gspeed|hup)$/,hup=false;
     for(var i=0;i<a.length;i++){
       var m=a[i];
@@ -832,6 +949,7 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
     if(hup)P.logout();
     return;
   }
+  if(P.profile.v7){v7stty(a);return}
   if(!a.length){
     if(P.profile.perror){P.typeLine('new tty, speed '+(P.baud()||9600)+' baud; -tabs ff1 crt');return}
     P.typeLine('speed '+(P.baud()||9600)+' baud');
@@ -841,6 +959,38 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
   if(['0','50','75','110','134','150','200','300','600','1200','1800','2400','4800','9600'].indexOf(a[0])<0){P.typeLine('unknown mode: '+a[0],'err');return}
   P.baud(+a[0]);
 });
+/* V7's stty.c on the glass: the modes getty's table '2' gives the 9600-baud line at each login (ANYP XTABS ECHO CRMOD FF1), # and @;
+   it takes all of stty's words and reports them, as it says them, on its error output. The modes are kept and told; the glass itself
+   goes on as it is. A speed runs the glass at that speed, as stty does on the other machines; 0 puts it back */
+var GETTY={erase:'#',kill:'@',flags:0o300|0o6000|0o10|0o20|0o40000},TTY2={at:null}; /* TTY2: the line's modes now, and the login they were set at */
+function caret(c){return c<' '?'^'+String.fromCharCode(64+c.charCodeAt(0)):c} /* a control character as stty shows it: ^H */
+var V7MODES={even:[0o200,0],'-even':[0,0o200],odd:[0o100,0],'-odd':[0,0o100],raw:[0o40,0],'-raw':[0,0o40],cooked:[0,0o40],'-nl':[0o20,0],nl:[0,0o20],
+  echo:[0o10,0],'-echo':[0,0o10],LCASE:[0o4,0],lcase:[0o4,0],'-LCASE':[0,0o4],'-lcase':[0,0o4],'-tabs':[0o6000,0],tabs:[0,0o6000],cbreak:[0o2,0],'-cbreak':[0,0o2],
+  cr0:[0,0o30000],cr1:[0o10000,0o30000],cr2:[0o20000,0o30000],cr3:[0o30000,0o30000],tab0:[0,0o6000],tab1:[0o2000,0o6000],tab2:[0o4000,0o6000],
+  nl0:[0,0o1400],nl1:[0o400,0o1400],nl2:[0o1000,0o1400],nl3:[0o1400,0o1400],ff0:[0,0o40000],ff1:[0o40000,0o40000],bs0:[0,0o100000],bs1:[0o100000,0o100000],
+  33:[0o10000,0o177400],tty33:[0o10000,0o177400],37:[0o40000+0o20000+0o2000+0o400,0o177400],tty37:[0o40000+0o20000+0o2000+0o400,0o177400],'05':[0o1000,0o177400],vt05:[0o1000,0o177400],
+  tn:[0o10000,0o177400],tn300:[0o10000,0o177400],ti:[0o20000,0o177400],ti700:[0o20000,0o177400],tek:[0o40000,0o177400]};
+function v7stty(a){
+  var T=TTY2,SP=['0','50','75','110','134','134.5','150','200','300','600','1200','1800','2400','4800','9600','exta','extb'];
+  if(T.at!==P.st.login){Object.assign(T,GETTY);T.at=P.st.login} /* getty's, at each login */
+  if(!a.length){ /* prmodes() */
+    var m=T.flags,o='';
+    if(m&0o200)o+='even ';if(m&0o100)o+='odd ';if(m&0o40)o+='raw ';if(m&0o20)o+='-nl ';if(m&0o10)o+='echo ';if(m&0o4)o+='lcase ';
+    if((m&0o6000)===0o6000)o+='-tabs ';if(m&0o2)o+='cbreak ';
+    function delay(n,w){if(n)o+=w+n+' '}
+    delay((m&0o1400)/0o400,'nl');if((m&0o6000)!==0o6000)delay((m&0o6000)/0o2000,'tab');delay((m&0o30000)/0o10000,'cr');delay((m&0o40000)/0o40000,'ff');delay((m&0o100000)/0o100000,'bs');
+    P.say([['speed '+(P.baud()||9600)+' baud','err'],["erase = '"+caret(T.erase)+"'; kill = '"+caret(T.kill)+"'",'err'],[o,'err']]);
+    return;
+  }
+  for(var i=0;i<a.length;i++){
+    var w=a[i];
+    if(w==='ek'){T.erase='#';T.kill='@'}
+    else if(w==='erase'||w==='kill'){var c=a[++i]||'';T[w]=c.charAt(0)==='^'?String.fromCharCode(c.charCodeAt(1)&31):c.charAt(0)||'\u0000'}
+    else if(SP.indexOf(w)>=0||w==='gspeed'||w==='hup'){if(/^\d/.test(w))P.baud(Math.floor(+w))}
+    else if(P.has(V7MODES,w))T.flags=T.flags&~V7MODES[w][1]|V7MODES[w][0];
+    else P.typeLine('unknown mode: '+w,'err');
+  }
+}
 cmd('file','guess what a file is','file file ...','says what sort of thing each file seems to be.',function(a){
   a.forEach(function(x){
     var n=P.unread(P.find(x)),k=!n?'cannot stat':n.type==='d'?'directory':n.dev?'character special ('+n.dev[0]+'/'+n.dev[1]+')':n.prot?'cannot open':n.bin?(P.profile.perror?'demand paged pure executable':'pure executable'):/\.c$/.test(n.name)?'c program text':'ascii text';
@@ -852,7 +1002,7 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep();shRun(a,raw);P.queue(back,true)}); /* a process of its own: what it does to its variables and directory goes with it */
+},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap;if(V)V.fresh();shRun(a,raw);P.queue(function(){back();if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 function shRun(a,raw){
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0));return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
@@ -872,12 +1022,45 @@ function shRun(a,raw){
     else fail('bash: '+a[0]+': Permission denied',126);
     return;
   }
-  if(!n||n.type==='d'||n.prot){P.typeLine(a[0]+': cannot open','err');return}
+  if(!n||n.type==='d'||n.prot){P.typeLine((P.profile.v7?a[0]+': ':'')+a[0]+': cannot open','err');return} /* V7's sh: failed() puts the script's name ($0, prp()) before the message */
   P.runScript(P.text(n),a.slice());
 }
 /* the shell's own: read, shift, break, continue and : */
 function builtin(names,run){P.command({names:names,noHelpFlag:true,run:run})}
 builtin([':'],function(){P.status(0)});
+/* V7's sh builtins (xec.c) that the other shells here have their own ways of doing or none of: umask, trap, times, exec, and newgrp,
+   which sh hands to /bin/newgrp in its own place (SYSLOGIN): that one always ends by starting a new sh */
+function v7b(names,run){P.command({names:names,noHelpFlag:true,enabled:function(p){return p.v7},run:run})}
+v7b(['umask'],function(a){
+  var V=P.v7;
+  if(!a.length){P.typeLine('0'+[6,3,0].map(function(j){return (V.umask>>j)&7}).join(''));return}
+  var i=0,m=/^[0-7]*/.exec(a[0])[0];
+  for(var k=0;k<m.length;k++)i=(i<<3)+ +m.charAt(k);
+  V.umask=i&511;
+});
+v7b(['trap'],function(a,raw,words){
+  var V=P.v7,w=words.slice(1);
+  if(!w.length){V.trap.forEach(function(t,i){if(t!==undefined)P.typeLine(i+': '+t)});return} /* the traps set, by number */
+  var clear=/^\d/.test(w[0]),cmd=clear?null:w.shift();
+  for(var k=0;k<w.length;k++){
+    var n=stoi(w[k]);if(n===null)return;
+    if(n>=17||n<0){shErr(w[k]+': bad trap');return}
+    if(clear)delete V.trap[n];else V.trap[n]=cmd;
+  }
+});
+v7b(['times'],function(){P.typeLine('0m0s 0m0s')}); /* the user and system time of the shell's children, which take none here */
+v7b(['exec'],function(a,raw,words){ /* the command in the shell's place: when it is done, so is the shell (at the terminal, the login) */
+  var w=words.slice(1);
+  if(!w.length)return;
+  P.exec(w.map(P.shQuote).join(' '));
+  P.queue(function(){if(P.inScript())P.loop('exit');else P.logout()});
+});
+v7b(['newgrp'],function(a,raw,words){ /* newgrp.c, then execl("/bin/sh", "sh", 0): a new shell, so $0 is sh and its readonly names and traps are gone */
+  var w=words.slice(1),g=w.length===1&&P.colonRows('/etc/group').filter(function(r){return r[0]===w[0]})[0];
+  var m=w.length!==1?'usage: newgrp groupname':!g?w[0]+': no such group':(g[3]||'').split(',').indexOf(P.st.user)<0&&g[0]!=='other'?'Sorry':'';
+  if(m)P.typeLine(m);
+  P.args(['sh'].concat(P.args().slice(1)));P.v7.fresh();
+});
 function cshNow(){return P.profile.csh&&!P.bourne.sh()}
 function dash(){return !!P.bourne.dash()} /* Debian's /bin/sh running */
 function oldSh(){return !P.profile.bash&&(P.profile.perror||!P.profile.csh)} /* V7's sh, and 4.3BSD's, which is V7's; IRIX's is System V's */
@@ -1046,9 +1229,39 @@ function testExpr(w,name){ /* name: the command's, for bash's error; a number ba
   }
   return r.v;
 }
-cmd('test','check a condition','test expr',['succeeds or fails, and says nothing. -f file, -d folder, -r readable, -w writable, -s not empty, -z or -n a string, = and != strings, -eq -ne -lt -le -gt -ge numbers, ! not, -a and, -o or. a string on its own is true if it is not empty.','','[ expr ], with the ] as its own last word, is the same as test expr.'],function(a,raw,words){runTest(words.slice(1),'test')},true);
+cmd('test','check a condition','test expr',['succeeds or fails, and says nothing. -f file, -d folder, -r readable, -w writable, -s not empty, -z or -n a string, = and != strings, -eq -ne -lt -le -gt -ge numbers, ! not, -a and, -o or. a string on its own is true if it is not empty.','','[ expr ], with the ] as its own last word, is the same as test expr.'],function(a,raw,words){if(P.profile.v7){v7test(words.slice(1));return}runTest(words.slice(1),'test')},true);
 function runTest(w,name){try{P.status(testExpr(w,name)?0:1)}catch(e){if(!e||!e.bad)throw e;P.typeLine(e.bad,'err');P.queue(function(){P.status(2)})}}
-builtin(['['],function(a,raw,words){
+function v7test(av){ /* V7's test.c: exp(), e1() and so on as it has them; a missing word is "argument expected", exit 255 */
+  var ap=0,ac=av.length;
+  function bad(s){throw {v7test:'test: '+s}}
+  function nxt(mt){if(ap>=ac){if(mt){ap++;return null}bad('argument expected')}return av[ap++]}
+  function exp(){var p=e1();if(nxt(1)==='-o')return exp()|p;ap--;return p}
+  function e1(){var p=e2();if(nxt(1)==='-a')return e1()&p;ap--;return p}
+  function e2(){if(nxt(0)==='!')return e3()?0:1;ap--;return e3()}
+  function e3(){
+    var a=nxt(0),p2,i1,i2,n;
+    if(a==='('){var p=exp();if(nxt(0)!==')')bad(') expected');return p}
+    if(a==='-r'||a==='-w'){n=P.named(nxt(0));return n&&P.access(n,a.charAt(1))?1:0}
+    if(a==='-d'||a==='-f'){n=P.named(nxt(0));return n&&(n.type==='d')===(a==='-d')?1:0}
+    if(a==='-s'){n=P.named(nxt(0));return n&&P.fsize(n)>0?1:0}
+    if(a==='-t'){if(ap>=ac)return P.piped()?0:1;return nxt(0)==='1'&&P.piped()?0:1} /* isatty */
+    if(a==='-n')return nxt(0)!==''?1:0;
+    if(a==='-z')return nxt(0)===''?1:0;
+    p2=nxt(1);
+    if(p2===null)return a!==''?1:0;
+    if(p2==='=')return nxt(0)===a?1:0;
+    if(p2==='!=')return nxt(0)!==a?1:0;
+    if(a==='-l'){i1=p2.length;p2=nxt(0)}else i1=atoi(a);
+    i2=atoi(nxt(0));
+    var r={'-eq':i1===i2,'-ne':i1!==i2,'-gt':i1>i2,'-lt':i1<i2,'-ge':i1>=i2,'-le':i1<=i2}[p2];
+    if(r===undefined)bad('unknown operator '+p2);
+    return r?1:0;
+  }
+  function atoi(x){var m=/^\s*-?\d+/.exec(x||'');return m?parseInt(m[0],10):0}
+  if(ac<1){P.status(1);return}
+  try{P.status(exp()?0:1)}catch(e){if(!e||!e.v7test)throw e;P.typeLine(e.v7test,'err');P.queue(function(){P.status(255)})}
+}
+builtin(['['],function(a,raw,words){ /* V7 had no [: its machine switches it off */
   var w=words.slice(1);
   if(w[w.length-1]!==']'){P.typeLine('[: missing ]','err');return}
   runTest(w.slice(0,-1),'[');
@@ -1087,6 +1300,12 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
     'arg ...   the first word that is not an option, and those after it, become the positional parameters $1, $2 ... ($# and $@).']];
   return [null,['prints the variables the shell knows about.']];
 },function(a){ /* the Bourne shell's: set [ -flags [ arg ... ] ] (V7's xec.c SYSSET and args.c options): the flags are taken and change nothing here; the args become $1 ... */
+  if(!a.length&&P.profile.v7&&P.bourne.sh()){ /* V7's namscan(printnam): every name the shell has, in the order of its tree (strcmp's): HOME and PATH from
+                                                    login, IFS, PS1 and PS2 from sh itself, and what has been set since; a value's own newlines and tabs as they print */
+    var V=P.v7.vars(),O=[];
+    Object.keys(V).sort().forEach(function(k){(k+'='+V[k]).split('\n').forEach(function(l){O.push(P.detab(l))})});
+    P.say(O);return;
+  }
   if(!a.length){var h=P.homeVar();P.say((h===null||P.has(P.env,'HOME')?[]:['HOME='+h]).concat(['IFS=','LOGNAME='+P.st.user,'PS1=$ ','PS2=> ']).concat(P.envRows()));return} /* HOME: not when it is unset (Debian), nor twice when it is a variable */
   var r=a.slice();
   if(r[0].charAt(0)==='-'){
@@ -1110,6 +1329,7 @@ cmd('ln','make a link','ln target [ newname ]',function(pr){
     P.symlink(at,a[1],'lrwxr-xr-x'); /* 0777 less the umask */
     return;
   }
+  if(P.profile.v7){v7ln(a);return}
   if(!a.length){P.say(P.profile.perror?['Usage: ln [ -s ] f1','or: ln [ -s ] f1 f2','ln [ -s ] f1 ... fn d2']:['Usage: ln target [ newname ]']);return}
   var n=P.named(a[0]),to=P.norm(a[1]||a[0].split('/').pop());
   if(!n&&!v7&&!bsd){P.typeLine('ln: cannot access '+a[0],'err');return} /* System V's cp/mv/ln (SysIII and SVR2 mv.c, and Solaris's): stat() of the source failed */
@@ -1120,6 +1340,21 @@ cmd('ln','make a link','ln target [ newname ]',function(pr){
   var dir=P.find(P.dirOf(to),true);
   dir.kids[to.split('/').pop()]=n;
 });
+function v7ln(a){ /* V7's ln.c: ln [ -f ] target [ newname ]; into a folder it keeps the name; link(2) failing is perror("ln") */
+  var A=a.slice(),force=A[0]==='-f';
+  if(force)A.shift();
+  if(A.length<1||A.length>2){P.typeLine('Usage: ln target [ newname ]');return}
+  var np=A[0].slice(A[0].lastIndexOf('/')+1),n=P.named(A[0]);
+  if(!n){P.typeLine('ln: '+A[0]+' does not exist');return}
+  if(!force&&n.type==='d'){P.typeLine('ln: '+A[0]+' is a directory');return}
+  var arg2=A.length>1?A[1]:np,d=P.find(arg2),name=d&&d.type==='d'?arg2+'/'+np:arg2,to=P.norm(name),up=P.find(P.dirOf(to),true);
+  function no(why){P.typeLine('ln: '+why,'err')}
+  if(!up||up.type!=='d'){no(up?'Not a directory':'No such file or directory');return}
+  if(P.find(to,true,false,true)){no('File exists');return}
+  if(n.type==='d'&&!P.isRoot()){no('Not owner');return} /* a folder: only the super-user may link one */
+  if(!P.canWrite(to)){no('Permission denied');return}
+  up.kids[to.split('/').pop()]=n;
+}
 cmd('du','how much disk a folder uses','du [ -s ] [ name ... ]','prints the size of each folder under name, in 512-byte blocks.',function(a){
   var S=/s/.test(flags(a)),F=operands(a),L=[];
   function walk(n,at,top){

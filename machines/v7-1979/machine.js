@@ -18,7 +18,7 @@ root password: p1green
 backdoor:  ken
 ls columns: 6 7 tight
 mail notice: You have mail.
-commands:  -head, -printenv, -vi, -uptime, -ifconfig, -ping, -hostname, -whoami, -alias, -clear, -logout
+commands:  -head, -printenv, -vi, -uptime, -ifconfig, -ping, -hostname, -whoami, -alias, -clear, -logout, -[
 
 # The self-test, typed at power-on and after every logout.
 # LABEL | VALUE | pause   prints a dotted row; pause is milliseconds to wait after it.
@@ -37,21 +37,15 @@ Boot @300
 : hp(0,0)unix @500
 mem = 1032192 @400
 ~ (going multi-user) @400
+Restricted rights: Use, duplication, or disclosure
+is subject to restrictions stated in your contract with
+Western Electric Company, Inc. @200
+{date} @300
 ~
 
+# What the kernel has said since it started, which dmesg prints: V7's only start-up message is the memory size (machdep.c)
 == dmesg ==
-unix/v7 (pdp-11/70)
 mem = 1032192
-avail mem = 917504
-rk0 at 177400 vector 220
-hp0 at 176700 vector 254: rp06
-dz0 at 160100 vector 300: 8 lines
-lp0 at 177514 vector 200
-tty0: phosphor-9 video terminal, 9600 baud
-tty0: p1 phosphor, 525 lines, 24 kv
-tty0: keyboard detected (yours)
-~ lp0: out of paper
-root on hp0, swap on hp0
 
 # show  pid  tty  time  command.  show: x = listed by ps x, a = by ps a, - = always
 == ps ==
@@ -82,9 +76,6 @@ uucp: no neighbours answering. try again tonight.
 
 == command: uux ==
 uux: no neighbours answering. try again tonight.
-
-== command: mesg ==
-is y
 
 == command: sudo ==
 ! sudo: not found

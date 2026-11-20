@@ -18,39 +18,17 @@ P.command({names:['help'],core:true,terminal:true,
       man?['',['man name for details, or name '+(P.profile.bash?'--help':'-h')+'.','dim']]:[]));
   }});
 
-function v7(p){return !p.bash&&!p.csh&&!p.noUnix&&!p.dos} /* V7's sh and tools */
 P.command({names:['man'],core:true,help:'the manual',
-  man:function(pr){
-    if(v7(pr))return {what:'print sections of this manual',syn:'man [ option ... ] [ chapter ] title ...',desc:[
-      'prints the section of this manual named title, in the chapter given; with no chapter, in whichever has it. options and chapter may be changed before each title. with no title at all, prints nothing.','',
-      '-w   print the path names of the manual sections, but do not print the sections themselves.','',
-      'the other options choose a typesetter (-t, -k) or a preprocessor (-e); on this terminal they print the section as it is.']};
-    return {what:'print the manual',syn:'man name',desc:[
-    'prints the manual page for name. with no name, lists the commands, as help does; berkeley\'s man just says how to use it.']};
-  },
+  man:{what:'print the manual',syn:'man name',desc:[
+    'prints the manual page for name. with no name, lists the commands, as help does; berkeley\'s man just says how to use it.']},
   run:function(a){
     if(!a[0]){
-      if(v7(P.profile))return; /* V7's man script: no title leaves $all empty, and it exits */
       if(P.profile.perror){P.typeLine('Usage: man [ section ] name ...');return}
       if(P.has(P.cmds,'help')){P.cmds.help([],'help');return}
       P.say(['usage: man name',['pages: '+Object.keys(P.man).sort().join(', '),'dim',{hang:7}]]); /* help is switched off */
       return;
     }
     var bsd=P.profile.perror,irix=P.profile.csh&&!bsd,sec='',sub='',i;
-    if(v7(P.profile)){ /* V7's man, a shell script (32V's man.sh is the same): a chapter 1-8 and options before each title; titles it has no section for are
-                          not found, the others printed together at the end, or with -w their path names, as cd /usr/man; echo man1/ls.1 */
-      var ch='',w=false,all=[];
-      a.forEach(function(x){
-        if(/^[1-8]$/.test(x))ch=x;
-        else if(x==='-w')w=true;
-        else if(/^-/.test(x))w=false; /* -n -t -k -e: how to print it */
-        else{var p=P.has(P.man,x)?P.man[x]:null,ps=p?String(p.sec||1):'';if(!p||ch&&ps!==ch)P.typeLine(x+' not found','err');else all.push([x,ps])}
-      });
-      if(!all.length)return;
-      if(w){P.typeLine(all.map(function(t){return 'man'+t[1]+'/'+t[0]+'.'+t[1]}).join(' '));return}
-      all.forEach(function(t){P.say(P.manPage(t[0]))});
-      return;
-    }
     if(!bsd&&!irix){if(P.has(P.man,a[0]))P.say(P.manPage(a[0]));else P.typeLine('No manual entry for '+a[0]+'.');return}
     for(i=0;i<a.length;i++){ /* 4.3BSD man.c, which IRIX's man follows: a digit (and a subsection letter), local, new, old or public is a section */
       var w=a[i],s={local:'l',new:'n',old:'o',public:'p'}[w];
@@ -192,6 +170,7 @@ P.command({names:['exit','logout'],help:'log out',
     if(P.bourne.leave(a[0]===undefined?P.lastStatus():parseInt(a[0],10)||0))return; /* 4.3BSD's sh at the terminal: back to csh */
     if(P.unsu())return; /* out of su, back to who you were */
     if(P.stoppedWarn())return; /* There are stopped jobs. */
+    if(P.v7&&P.v7.trap[0]){var t0=P.v7.trap[0];P.v7.trap=[];P.exec(t0);P.queue(function(){P.logout()});return} /* V7's exitsh(): trap 0's command, at the shell's end */
     P.logout();
   }});
 
@@ -257,13 +236,26 @@ P.setup(function(){
 /* the Bourne shell's export (V7's, 4.3BSD's and IRIX's sh; bash has its own): every variable here goes to the commands it starts already, so it
    marks the names, and with none lists them as V7's printflg did */
 var EXPORTED=Object.create(null);
+function flagged(){ /* printflg() for each name namscan() walks, in order: export, readonly or both before it (readonly names on V7 only) */
+  var R=P.v7?P.v7.ro:{},N=Object.keys(EXPORTED).concat(Object.keys(R).filter(function(k){return !EXPORTED[k]})).sort();
+  return N.map(function(k){return (EXPORTED[k]?'export ':'')+(R[k]?'readonly ':'')+k});
+}
+/* V7's readonly (xec.c SYSRDONLY): each name marked, after which an assignment to it fails ("is read only"); none, the same list as export's */
+P.command({names:['readonly'],noHelpFlag:true,enabled:function(p){return p.v7},run:function(a,raw,words){
+  var W=words.slice(1);
+  if(!W.length){P.say(flagged());return}
+  for(var i=0;i<W.length;i++){
+    if(!/^[A-Za-z_]\w*$/.test(W[i])){P.failed(W[i]+': is not an identifier');return}
+    P.v7.ro[W[i]]=true;
+  }
+}});
 P.command({names:['export'],noHelpFlag:true,enabled:function(p){return !p.bash&&!p.noUnix&&!p.dos},
   man:{what:'export variables',syn:'export [ name ... ]',desc:[
     'marks each name for automatic export to the environment of the commands the shell runs. with no name, lists the names so marked.']},
   run:function(a,raw,words){
     if(!P.bourne.sh()){P.typeLine(P.profile.notFound.replace('%s',words[0]),'err');return} /* csh has setenv */
     var W=words.slice(1);
-    if(!W.length){P.say(Object.keys(EXPORTED).sort().map(function(k){return 'export '+k}));return}
+    if(!W.length){P.say(flagged());return}
     for(var i=0;i<W.length;i++){
       if(!/^[A-Za-z_]\w*$/.test(W[i])){P.failed(W[i]+': is not an identifier');return} /* V7's lookup: failed(nam, notid), and the rest of the line goes */
       EXPORTED[W[i]]=true;

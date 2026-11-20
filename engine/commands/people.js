@@ -27,6 +27,12 @@ P.command({names:['who'],path:'/bin',
   man:{what:'who is on the system',syn:'who [ am i ]',desc:[
     'lists everyone logged in: name, terminal, and the time they arrived. who am i lists only you.']},
   run:function(a){
+    if(P.profile.v7){ /* V7's who.c putline(): "%-8.8s %-8.8s" and the time straight after; who am i (any two words): only this terminal's */
+      var row=function(n,l,d){return n.slice(0,8).padEnd(8)+' '+l.padEnd(8)+P.short(d)};
+      if(a.length===2){P.typeLine(row(P.st.user,'tty0',P.st.login));return}
+      P.say([row(P.st.owner,'console',P.fileDate),row(P.st.user,'tty0',P.st.login)]);
+      return;
+    }
     var me=P.st.user.padEnd(9)+(P.profile.csh?'tty02    ':'tty0     ')+P.short(P.st.login);
     if(a[0]==='am'&&a[1]==='i'){P.typeLine((P.profile.perror?P.st.hostname+'!':'')+me);return}
     P.say([P.st.owner.slice(0,8).padEnd(9)+'console  '+P.short(P.fileDate),me]);
@@ -41,9 +47,24 @@ P.command({names:['date'],path:'/bin',
   man:{what:'print the date',syn:'date',desc:[
     'prints the date and time.'],bugs:[
     'the year is always {year}.']},
-  run:function(){
+  run:function(a){
     var d=P.now(),z=P.tz();
-    P.typeLine(P.ctime(d)+(z?' '+z:'')+' '+d.getFullYear());
+    if(P.profile.v7&&a.length){ /* V7's date.c: date [ -u ] [ [yy[mm[dd]]]hhmm[.ss] ]: only the super-user may set the clock (stime); anyone else is
+                                    told so, and the time asked for is printed all the same */
+      var A=a.slice();
+      if(/^-u/.test(A[0])){A.shift();z='GMT';d=new Date(d.getTime()+d.getTimezoneOffset()*6e4)}
+      if(A.length){
+        var t=A[0].split('').reverse().join(''),sp=0;
+        function gp(df){if(sp>=t.length)return df;var c=t.charCodeAt(sp++)-48,e=sp<t.length?t.charCodeAt(sp++)-48:0;return c<0||c>9||e<0||e>9?-1:c+10*e}
+        var secs=gp(-1),mins,hour,day,mon,yr;
+        if(t.charAt(sp)!=='.'){mins=secs;secs=0}else{sp++;mins=gp(-1)}
+        hour=gp(-1);day=gp(d.getDate());mon=gp(d.getMonth()+1);yr=gp(d.getFullYear()-1900);
+        if(sp<t.length||mon<1||mon>12||day<1||day>31||mins<0||mins>59||secs<0||secs>59||(hour===24?(hour=0,day++,false):hour<0||hour>23)){P.typeLine('date: bad conversion');P.status(1);return}
+        var nd=new Date(1900+yr,mon-1,day,hour,mins,secs);
+        if(!P.isRoot()){P.typeLine('date: no permission');d=nd;P.status(1)} /* the clock stays as it is; root's is the machine's, and stays too */
+      }
+    }
+    P.typeLine(P.dateLine(d,z));
   }});
 
 /* the GNU AGPL asks that people using a changed copy can get its source: set "source:" in

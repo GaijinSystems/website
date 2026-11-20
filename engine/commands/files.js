@@ -32,6 +32,17 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
     var bsd=P.profile.perror,v7=!bsd&&!P.profile.csh,sys5=!bsd&&!v7,first=v7&&a.length&&a[0].charAt(0)==='-'?a[0]:'';
     var fl=v7?first:a.filter(function(x){return x.charAt(0)==='-'}).join(''),long=/l/.test(fl),all=/a/.test(fl),self=/d/.test(fl),typed=!v7&&/F/.test(fl),blocks=/s/.test(fl),inodes=/i/.test(fl),
         rec=!v7&&/R/.test(fl),want=v7?a.slice(first?1:0):a.filter(function(x){return x.charAt(0)!=='-'}),L=[],dirs=[];
+    /* V7's own: -r reverses the order, -t sorts newest first (-u and -c by the same time here), -g shows the group for the owner, and -f
+       lists each folder's names in the order the folder holds them, with -a and without -l, -t, -s and -r */
+    var rev=v7&&/r/.test(fl),byTime=v7&&/t/.test(fl),grp=v7&&/g/.test(fl),force=v7&&/f/.test(fl);
+    if(force){all=true;long=false;blocks=false;byTime=false;rev=false}
+    function order(x,y,kx,ky){var r=byTime&&x.date-y.date?(y.date>x.date?1:-1):kx<ky?-1:kx>ky?1:0;return rev?-r:r}
+    var GN=new Map(); /* -g: each owner's group name, looked up once */
+    function row(name,n){ /* -l's row; with -g, the group /etc/group gives the owner's group number in /etc/passwd ("%-6d" when it has none) */
+      if(!grp)return P.longRow(name,n);
+      if(!GN.has(n.owner)){var pw=P.colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],gid=pw?pw[3]:'0',g=P.colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];GN.set(n.owner,g?g[0]:gid)}
+      return P.longRow(name,Object.assign({},n,{owner:GN.get(n.owner)}));
+    }
     if(!want.length)want=['.'];
     function plain(name,n){ /* -i the inode, -s the size: 4.3BSD's in kilobytes, V7's (nblock()) and System V's (st_blocks) in 512-byte blocks; -F a mark for what it is */
       return (inodes?String(P.ino(name)).padStart(5)+' ':'')+(blocks?String(Math.ceil(P.fsize(n)/(bsd?1024:512))).padStart(4)+' ':'')+name+
@@ -74,12 +85,13 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
       if(!isLink&&!n){L.push([w+' not found','err']);return}
       F.push({w:w,n:isLink?l:n,link:isLink,dir:!isLink&&!self&&n.type==='d'});
     });
-    F.sort(function(x,y){return x.dir!==y.dir?(x.dir?1:-1):x.w<y.w?-1:x.w>y.w?1:0});
+    if(force)F.forEach(function(f){f.dir=!f.link&&f.n.type==='d'});
+    F.sort(function(x,y){return x.dir!==y.dir?(x.dir?1:-1):v7?order(x.n,y.n,x.w,y.w):x.w<y.w?-1:x.w>y.w?1:0});
     var files=[];
     F.forEach(function(f){
       var w=f.w,n=f.n,shown;
-      if(f.link||n.type==='d'&&!f.dir)files.push(long?P.longRow(w,n):plain(w,n));
-      else if(!f.dir){var abs=P.norm(w),key=abs.split('/').pop(),up=P.find(P.dirOf(abs),true);shown=w.replace(/[^\/]*(\/\.?)*$/,up&&up.kids&&up.kids[key]===n?key:n.name);files.push(long?P.longRow(shown,n):plain(shown,n))}
+      if(f.link||n.type==='d'&&!f.dir)files.push(long?row(w,n):plain(w,n));
+      else if(!f.dir){var abs=P.norm(w),key=abs.split('/').pop(),up=P.find(P.dirOf(abs),true);shown=w.replace(/[^\/]*(\/\.?)*$/,up&&up.kids&&up.kids[key]===n?key:n.name);files.push(long?row(shown,n):plain(shown,n))}
       else dirs.push([v7?w:w.replace(/^~(?=\/|$)/,P.st.home),n]);
     });
     L=L.concat(long?files:across(files,want)); /* 4.3BSD's formatf: in columns on a terminal, as a folder's are; System V's widths are all the names given */
@@ -100,16 +112,18 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
         if(v7){L.push([name+' unreadable','err']);continue}
         L.push(['can not access directory '+name,'err']);continue;
       }
-      var ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'}).sort()
-        .map(function(k){return [k,n.kids[k]]});
+      var ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'});
+      if(!force&&!v7)ents.sort(); /* V7's: sorted below, . and .. with the rest */
+      ents=ents.map(function(k){return [k,n.kids[k]]});
       if(all)ents=[['.',n],['..',n.parent]].concat(ents);
+      if(v7&&!force)ents.sort(function(x,y){return order(x[1],y[1],x[0],y[0])}); /* compar(): . and .. sorted in with the rest */
       if(bsd&&ents.some(function(e){return name.length+e[0].length+2>1024})){L.push(['ls: filename too long','err']);P.status(1);break}
       if(d.title){gap();L.push(name+':')}
       var tot=null;
       if(long||blocks){ /* with -s too; in V7's and System V's 512-byte blocks, 4.3BSD's in kilobytes (kbytes(dbtob()) of the blocks all together) */
         var t=0;ents.forEach(function(e){t+=Math.ceil(P.fsize(e[1])/(bsd?1024:512))});tot='total '+t;
       }
-      if(long){L.push(tot);ents.forEach(function(e){L.push(P.longRow(e[0],e[1]))})}
+      if(long){L.push(tot);ents.forEach(function(e){L.push(row(e[0],e[1]))})}
       else L=L.concat(across(ents.map(function(e){return plain(e[0],e[1])}),ents.map(function(e){return e[0]}),tot));
       if(!rec)continue;
       for(var i=ents.length-1;i>=0;i--){

@@ -9,6 +9,11 @@ P.command({names:['dmesg'],path:'/etc',
   man:{what:'print the boot messages',syn:'dmesg',desc:[
     'prints what the system said to itself while it was starting up.']},
   run:function(){
+    if(P.profile.v7){ /* V7's dmesg.c: pdate() first ("\n%.12s\n" of ctime), then, as it has no
+      copy of what it showed last (no -s), "..." and the kernel's message buffer */
+      P.say(['',P.short(P.now()),'...'].concat(P.profile.sec.dmesg||[]));
+      return;
+    }
     P.say((P.profile.sec.dmesg||[]).map(function(l){ /* a record too long for the glass wraps indented */
       var x=P.lineOf(l);return [x[0],x[1],Object.assign({hang:4},x[2])];
     }));
@@ -48,6 +53,20 @@ P.command({names:['ps'],path:'/bin',
     }
     if(P.profile.csh){ /* Berkeley's columns */
       P.say(['  PID TT STAT  TIME COMMAND'].concat(R.map(function(p,i){return p[0].padStart(5)+' '+tt(p,i)+p[2].padStart(5)+' '+p[3]})));
+      return;
+    }
+    if(/l/.test(fl)&&P.profile.v7){ /* V7's ps.c, l: the long form, its columns as its printf()s make them */
+      var me9=P.isRoot()?0:9,o8=function(n,w){return n.toString(8).padStart(w)};
+      P.say([' F S UID   PID  PPID CPU PRI NICE  ADDR  SZ  WCHAN TTY TIME CMD'].concat(R.map(function(p,i){
+        var c=p[3],k=parseInt(p[0],10)||0,last=i===R.length-1,f=c==='swapper'?3:1,st=last?'R':p[4]?'T':'S',
+          uid=/^\/etc\//.test(c)||c==='swapper'?0:p[1]==='co'?8:me9,
+          pp=c==='swapper'||c==='/etc/init'?0:p[1]==='?'||/^-sh$/.test(c)?1:p[1]==='co'?31:44,
+          pri=last?60:c==='swapper'?0:/^\/etc\/(update|cron)$/.test(c)?40:/^-sh$/.test(c)&&p[1]!=='co'?30:/^\/etc\/init$/.test(c)?30:28,
+          sz=c==='swapper'?0:c==='-sh'?9:/^\/etc\//.test(c)?3+k%4:5+k%7,addr=c==='swapper'?0:0o1600+k*0o167%0o7000,
+          t=/^(\d+):(\d+)$/.exec(p[2])||[0,0,0];
+        return o8(f,2)+' '+st+String(uid).padStart(4)+String(k).padStart(6)+String(pp).padStart(6)+String(last?4:0).padStart(4)+String(pri).padStart(4)+String(20).padStart(5)+
+          o8(addr,6)+String(sz).padStart(4)+(last?'       ':o8(0o141000+k*0o72%0o7777,7))+' '+p[1].slice(0,2).padEnd(2)+' '+String(+t[1]).padStart(2)+':'+t[2]+' '+c.slice(0,30);
+      })));
       return;
     }
     P.say(['   PID TTY TIME CMD'].concat(R.map(function(p){return p[0].padStart(6)+' '+p[1].slice(0,2).padEnd(2)+p[2].padStart(6)+' '+p[3]})));
@@ -236,7 +255,7 @@ P.command({names:['rm'],path:'/bin',
   run:function(a){
     /* V7's and 4.3BSD's rm.c: -f says nothing of what is not there or cannot go (unless -i too), -i asks of each "rm: remove x? " and
        goes on only after a y; 4.3BSD's takes -f whenever its standard input is no terminal. Options come first; - ends them */
-    var o='',k=0,bsd=P.profile.perror&&!P.profile.bash;
+    var o='',k=0,bsd=P.profile.perror&&!P.profile.bash,v7=P.profile.v7;
     for(;k<a.length&&a[k].charAt(0)==='-'&&a[k].length>1;k++)o+=a[k].slice(1);
     if(a[k]==='-')k++;
     if(bsd&&/[^fiRr]/.test(o)){P.typeLine('usage: rm [-rif] file ...','err');return}
@@ -262,6 +281,20 @@ P.command({names:['rm'],path:'/bin',
         return;
       }
       delete up.kids[abs.split('/').pop()]; /* by the name given: a link has its own */
+    }
+    if(!ask&&v7){ /* V7's rm.c: with no -f and a terminal for its input, a file it may not write is asked about first, "rm: name 644 mode ",
+                     and goes on to its unlink only after a y; when its input is not a terminal, it is -f */
+      if(P.stdin())quiet=true;
+      (function next(i){
+        if(i>=f.length)return;
+        var x=f[i],n=P.find(x,true,false,true);
+        if(!quiet&&n&&n.type!=='d'&&!n.dev&&!P.mayWrite(n)){
+          P.ask('rm: '+x+' '+(parseInt(P.octMode(n),8)&511).toString(8)+' mode ',function(l){if(l!==P.INT&&l&&l.charAt(0)==='y')one(x);if(l!==P.INT)next(i+1)});
+          return;
+        }
+        one(x);next(i+1);
+      })(0);
+      return;
     }
     if(!ask){f.forEach(one);if(denied)P.typeLine('nice try.','dim');return}
     (function next(i){

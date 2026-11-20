@@ -5,11 +5,81 @@
 'use strict';
 
 function old(){return P.profile.year<1990} /* n, h and H came later */
-function Ed(name){
-  var buf=[],dot=0,file=name||'',dirty=false,warned=false,undo=null,lastRe=null,lastErr='',verbose=false,marks={},lastRep=null,done=false;
+/* V7's encryption (ed's x and -x): the key goes through makekey, which is crypt(3) of its first eight characters with its first two as the
+   salt (libc gen/crypt.c, the DES of the time), and that seeds crinit()'s rotors; crblock() turns each byte by its place in the file, the
+   same both ways. A file written so keeps its bytes as they are (raw), for the next ed that has the key */
+var DES=(function(){
+  var IP=[58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7],
+    FP=[40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25],
+    PC1C=[57,49,41,33,25,17,9,1,58,50,42,34,26,18,10,2,59,51,43,35,27,19,11,3,60,52,44,36],PC1D=[63,55,47,39,31,23,15,7,62,54,46,38,30,22,14,6,61,53,45,37,29,21,13,5,28,20,12,4],
+    SH=[1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1],PC2C=[14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,26,8,16,7,27,20,13,2],PC2D=[41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32],
+    e=[32,1,2,3,4,5,4,5,6,7,8,9,8,9,10,11,12,13,12,13,14,15,16,17,16,17,18,19,20,21,20,21,22,23,24,25,24,25,26,27,28,29,28,29,30,31,32,1],
+    SB=[14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7,0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0,15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13,15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10,3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15,13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9,10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8,13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7,1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12,7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15,13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4,3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14,2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9,14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14,11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3,12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11,10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6,4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13,4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1,13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2,6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12,13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11],
+    Pm=[16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25];
+  return function crypt(pw,salt){ /* crypt.c: crypt(pw, salt), the thirteen characters */
+    var block=[],i,j,c,C=[],D=[],KS=[],E=e.slice(),io='';
+    for(i=0;i<66;i++)block[i]=0;
+    for(i=0,j=0;j<pw.length&&i<64;j++){c=pw.charCodeAt(j)&127;for(var k=0;k<7;k++,i++)block[i]=(c>>(6-k))&1;i++}
+    for(i=0;i<28;i++){C[i]=block[PC1C[i]-1];D[i]=block[PC1D[i]-1]}
+    for(i=0;i<16;i++){
+      for(k=0;k<SH[i];k++){C.push(C.shift());D.push(D.shift())}
+      KS[i]=[];for(j=0;j<24;j++){KS[i][j]=C[PC2C[j]-1];KS[i][j+24]=D[PC2D[j]-28-1]}
+    }
+    for(i=0;i<66;i++)block[i]=0;
+    for(i=0;i<2;i++){
+      c=i<salt.length?salt.charCodeAt(i):0;io+=String.fromCharCode(c);
+      if(c>90)c-=6;if(c>57)c-=7;c-=46;
+      for(j=0;j<6;j++)if((c>>j)&1){var t=E[6*i+j];E[6*i+j]=E[6*i+j+24];E[6*i+j+24]=t}
+    }
+    for(var n=0;n<25;n++){ /* encrypt(block, 0) */
+      var LR=[];for(j=0;j<64;j++)LR[j]=block[IP[j]-1];
+      var L=LR.slice(0,32),R=LR.slice(32);
+      for(var ii=0;ii<16;ii++){
+        var tl=R.slice(),pre=[],f=[];
+        for(j=0;j<48;j++)pre[j]=R[E[j]-1]^KS[ii][j];
+        for(j=0;j<8;j++){var x=6*j,v=SB[j*64+((pre[x]<<5)+(pre[x+1]<<3)+(pre[x+2]<<2)+(pre[x+3]<<1)+pre[x+4]+(pre[x+5]<<4))];for(k=0;k<4;k++)f[4*j+k]=(v>>(3-k))&1}
+        for(j=0;j<32;j++)R[j]=L[j]^f[Pm[j]-1];
+        L=tl;
+      }
+      var LR2=R.concat(L);for(j=0;j<64;j++)block[j]=LR2[FP[j]-1];
+    }
+    for(i=0;i<11;i++){c=0;for(j=0;j<6;j++){c<<=1;c|=block[6*i+j]}c+=46;if(c>57)c+=7;if(c>90)c+=6;io+=String.fromCharCode(c)}
+    if(io.charCodeAt(1)===0)io=io.charAt(0)+io.charAt(0)+io.slice(2);
+    return io;
+  };
+})();
+function crinit(key){ /* ed.c crinit(): the rotors from makekey's thirteen characters, or null for an empty key */
+  if(!key)return null;
+  var b=(key+'\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000').slice(0,8);b=DES(b.replace(/\u0000+$/,''),b.charAt(0)+b.charAt(1));
+  var t1=[],t2=[],t3=[],seed=123,i,k,ic,tmp,rnd;
+  for(i=0;i<13;i++)seed=(Math.imul(seed,b.charCodeAt(i))+i)|0;
+  for(i=0;i<256;i++){t1[i]=i;t3[i]=0}
+  for(i=0;i<256;i++){
+    seed=(Math.imul(5,seed)+b.charCodeAt(i%13))|0;
+    rnd=(seed%65521)&0xFFFF;
+    k=255-i;ic=(rnd&255)%(k+1);rnd>>=8;
+    tmp=t1[k];t1[k]=t1[ic];t1[ic]=tmp;
+    if(t3[k]!==0)continue;
+    ic=(rnd&255)%k;
+    while(t3[ic]!==0)ic=(ic+1)%k;
+    t3[k]=ic;t3[ic]=k;
+  }
+  for(i=0;i<256;i++)t2[t1[i]&255]=i;
+  return [t1,t2,t3];
+}
+function crblock(perm,s,at){ /* each byte of s, from the file's place at on */
+  var t1=perm[0],t2=perm[1],t3=perm[2],o='';
+  for(var i=0;i<s.length;i++){
+    var p=at+i,n1=p&255,n2=(p>>8)&255,c=s.charCodeAt(i)&255;
+    o+=String.fromCharCode((t2[(t3[(t1[(c+n1)&255]+n2)&255]-n2)&255]-n1)&255);
+  }
+  return o;
+}
+function Ed(name,xflag){
+  var perm=null,buf=[],dot=0,file=name||'',dirty=false,warned=false,undo=null,lastRe=null,lastErr='',verbose=false,marks={},lastRep=null,done=false;
   function bytes(T){return T.reduce(function(n,t){return n+t.length+1},0)} /* the size ed reports: the text and its newlines */
   function wrap(L){return L.map(function(t){return {t:t}})}
-  function fail(why){var e=new Error(why);e.ed=true;throw e}
+  function fail(why,said){var e=new Error(why);e.ed=true;e.said=said;throw e} /* said: what V7's error(s) prints after its ? (a file's name) */
   function snapshot(){return {buf:buf.slice(),texts:buf.map(function(x){return x.t}),dot:dot}}
   function save(){undo=snapshot()}
   function compile(src,flags){
@@ -70,7 +140,7 @@ function Ed(name){
     var a=address(s,st),b=a,given=a===null?0:1;
     while(s.charAt(st.i)===','||s.charAt(st.i)===';'){
       var sep=s.charAt(st.i++);
-      if(a===null&&given===0){a=sep===','?1:dot;b=buf.length;given=2}
+      if(a===null&&given===0){if(P.profile.v7)fail('unknown command');a=sep===','?1:dot;b=buf.length;given=2} /* V7's has no , or ; standing for the whole buffer */
       else a=b;
       if(sep===';')dot=a;
       var n=address(s,st);
@@ -112,7 +182,8 @@ function Ed(name){
   }
   function loadFile(f){
     var n=P.unread(P.named(f));
-    if(!n||n.type==='d'||n.prot)fail('cannot open input file');
+    if(!n||n.type==='d'||n.prot)fail('cannot open input file',P.profile.v7?f:undefined);
+    if(perm){var pt=crblock(perm,P.bytes(n),0).split('\n');if(pt[pt.length-1]==='')pt.pop();return pt} /* read with the key: its bytes turned back */
     return P.text(n);
   }
   function substitute(r,rest,inGlobal){
@@ -237,7 +308,13 @@ function Ed(name){
         if(!to)fail('no current filename');
         if(r.given)need(r,1,buf.length); /* 0,$w or 3,1w: no such lines */
         L=(r.given?buf.slice(r.a-1,r.b):buf).map(function(x){return x.t});
-        if(!P.writeFile(to,L,c==='W'))fail('cannot open output file');
+        if(perm){ /* with the key: the bytes turned, the file holding them (V7's putfile and crblock) */
+          var old=c==='W'?P.named(to):null,start=old&&typeof old.raw==='string'?old.raw:'',cr=start+crblock(perm,L.map(function(x){return x+'\n'}).join(''),start.length),CL=cr.split('\n');
+          if(CL[CL.length-1]==='')CL.pop();else CL.open=true;
+          if(!P.writeFile(to,CL,false))fail('cannot open output file');
+          var wn=P.named(to);if(wn){wn.raw=cr;wn.size=cr.length}
+        }
+        else if(!P.writeFile(to,L,c==='W'))fail('cannot open output file');
         if(!file)file=to;
         if(!r.given)dirty=false;
         P.typeLine(String(bytes(L)));
@@ -254,6 +331,7 @@ function Ed(name){
         if(c==='e'&&dirty&&!warned){warned=true;fail('warning: file modified')}
         var en=arg||file;
         if(!en)fail('no current filename');
+        if(P.profile.v7){buf=[];dot=0;file=en;dirty=false;marks={};undo=null} /* V7: filename(), then init() empties the buffer before the file is opened */
         L=loadFile(en);
         buf=wrap(L);dot=buf.length;file=en;dirty=false;marks={};undo=null;
         P.typeLine(String(bytes(L)));
@@ -269,6 +347,10 @@ function Ed(name){
       case 'Q':done=true;return;
       case 'h':if(old())fail('unknown command');if(lastErr)P.typeLine(lastErr);return;
       case 'H':if(old())fail('unknown command');verbose=!verbose;if(verbose&&lastErr)P.typeLine(lastErr);return;
+      case 'x':if(!P.profile.v7)fail('unknown command'); /* V7's: encryption, its key read with the echo off */
+        if(r.given||arg)fail('unknown command');
+        P.typeLine('Entering encrypting mode!');askKey();
+        return;
       default:fail('unknown command');
     }
   }
@@ -278,7 +360,7 @@ function Ed(name){
     catch(e){
       if(!e.ed)throw e;
       lastErr=e.message;
-      P.typeLine('?');
+      P.typeLine('?'+(e.said||''));
       if(verbose)P.typeLine(lastErr);
       return;
     }
@@ -295,12 +377,17 @@ function Ed(name){
       if(!done)P.queue(function(){if(!done)loop()});
     },true);
   }
-  if(file){
-    var n0=P.unread(P.named(file));
-    if(n0&&n0.type!=='d'&&!n0.prot){var T=P.text(n0);buf=wrap(T);dot=buf.length;P.typeLine(String(bytes(T)))}
-    else{P.typeLine('?'+file);if(n0)lastErr='cannot open input file'}
+  function askKey(then){P.typeLine('Key:');P.ask('',function(k){if(k!==P.INT)perm=crinit(k||'');if(then)then()},true,true)} /* read with the echo off; an interrupt keeps the key there was */
+  if(xflag){askKey(start);return}
+  start();
+  function start(){
+    if(file){
+      var n0=P.unread(P.named(file));
+      if(n0&&n0.type!=='d'&&!n0.prot){var T=loadFile(file);buf=wrap(T);dot=buf.length;P.typeLine(String(bytes(T)))}
+      else{P.typeLine('?'+file);if(n0)lastErr='cannot open input file'}
+    }
+    loop();
   }
-  loop();
 }
 
 P.command({names:['ed'],path:'/bin',
@@ -317,6 +404,11 @@ P.command({names:['ed'],path:'/bin',
     's/old/new/p   also prints the changed line; n and l after it print it numbered or showing the invisible.',
     'on later systems only: n prints with numbers, h explains the last ? and H always explains.'],bugs:[
     'there is no prompt. there is no help. when you are wrong it says ?, and it is your job to know why.']},
-  run:function(a){Ed(a[0])}});
+  run:function(a){
+    if(!P.profile.v7){Ed(a[0]);return}
+    var x=false; /* V7's options first: - (no counts), -q, -x (the key, asked for at once) */
+    while(a.length&&a[0].charAt(0)==='-'){if(a[0].charAt(1)==='x')x=true;a=a.slice(1)}
+    Ed(a[0],x);
+  }});
 
 })(window.Phosphor);
