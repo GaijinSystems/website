@@ -40,7 +40,17 @@ P.command({names:['ps'],path:'/bin',
     'it shows what other people are doing.']}},
   run:function(a){
     var fl=a.join('').replace(/-/g,''),T=table(),R=[],me=String(P.pidNow()||P.newPid()),tty=P.profile.csh?'02':'0';
-    T.forEach(function(r){if(r.show==='-'||fl.indexOf(r.show)>=0)R.push(r.p)});
+    var B=P.profile.bsd43,up=null;
+    T.forEach(function(r){
+      if(!(r.show==='-'||fl.indexOf(r.show)>=0))return;
+      if(B&&/^-/.test(r.p[3])){ /* 4.3BSD's ps.c: a login shell, whose parent is init, only with g or x; a command that starts with - has its name after it */
+        if(r.show==='-')up=r.p[0];
+        if(!/[gx]/.test(fl))return;
+        R.push([r.p[0],r.p[1],r.p[2],r.p[3]+' ('+r.p[3].slice(1).split(' ')[0]+')',r.p[4],1]);return;
+      }
+      R.push(r.p);
+    });
+    if(B)P.bourne.shells().forEach(function(t){R.push([String(t.pid),tty,'0:00',t.bash?'-sh'+(t.args?' '+t.args:'')+' (csh)':'sh',false,up]);up=String(t.pid)}); /* the shells started at the terminal since: a csh shows as -sh (csh), its flags after the -sh */
     P.jobs().forEach(function(j){if(String(j.pid)!==me)R.push([String(j.pid),tty,'0:00',j.cmd,j.stopped])}); /* the jobs started with & */
     R.push([me,tty,'0:00',('ps '+a.join(' ')).trim()]);
     function tt(p,i){return p[1].slice(0,2).padEnd(2)+' '+(i===R.length-1?'R':p[4]?'T':p[1]==='?'?'I':'S').padEnd(4)} /* Berkeley's TT and STAT: this ps runs, the rest sleep (or are stopped), idle when they have no terminal */
@@ -55,7 +65,7 @@ P.command({names:['ps'],path:'/bin',
       var me43=P.isRoot()?0:9;
       P.say(['      F UID   PID  PPID CP PRI NI ADDR  SZ  RSS WCHAN  STAT TT  TIME COMMAND'].concat(R.map(function(p,i){
         var last=i===R.length-1,k=parseInt(p[0],10)||1,c=p[3],sys=p[1]==='?',uid=sys||p[1]==='co'?0:me43,
-          pp=sys?(k<3?0:1):/^-csh$/.test(c)?1:parseInt(R[0][0],10)===k?1:parseInt(R[0][0],10),
+          pp=sys?(k<3?0:1):p[5]!==undefined?+p[5]:/^-csh/.test(c)?1:+(up||R[0][0]),
           t=/^(\d+):(\d+)$/.exec(p[2])||[0,0,0];
         return (last?'1008001':sys&&k<3?'80003':'8001').padStart(7)+String(uid).padStart(4)+String(k).padStart(6)+String(pp).padStart(6)+'  0'+
           String(last?25:p[4]?15:/csh/.test(c)?15:5).padStart(4)+'  0'+(0x1566+k*0x2f%0xfff).toString(16).padStart(5)+String(40+k*3%40).padStart(4)+String(30+k*5%40).padStart(5)+
@@ -343,7 +353,7 @@ P.command({names:['rm'],path:'/bin',
         P.typeLine('rm: '+x+' not removed','err');
         return;
       }
-      delete up.kids[abs.split('/').pop()]; /* by the name given: a link has its own */
+      P.unkid(up,abs.split('/').pop()); /* by the name given: a link has its own */
     }
     function wreckTree(top,x,abs,up){
       /* rm -r as root, as each system's rm.c does it, folder by folder: what is in a folder first, then the folder itself.
@@ -359,10 +369,10 @@ P.command({names:['rm'],path:'/bin',
           var c=d.kids[k],p=(path==='/'?'':path)+'/'+k;
           if(c.type==='d'&&c!==d&&c.parent===d&&c.name===k){
             var went=walk(c,p);
-            if(went)delete d.kids[k];
+            if(went)P.unkid(d,k);
             else if(bsd&&d===P.root&&top===P.root)P.typeLine('rm: internal synchronization error: /, '+k.slice(1)+', '+k,'err');
           }
-          else delete d.kids[k]; /* a file, a device, a link, or a second name for a folder: only the name goes */
+          else P.unkid(d,k); /* a file, a device, a link, or a second name for a folder: only the name goes */
         });
         if(P.profile.v7){if(!rmdirThere()){P.typeLine("rm: can't find rmdir");return false}return d!==P.root&&M.indexOf(path)<0}
         if(d===P.root||M.indexOf(path)>=0)return busy(d,path);
@@ -373,7 +383,7 @@ P.command({names:['rm'],path:'/bin',
         else if(!quiet)P.typeLine('rm: '+name(path)+' not removed','err');
         return false;
       }
-      if(walk(top,abs===P.norm('/')?'/':abs))delete up.kids[abs.split('/').pop()];
+      if(walk(top,abs===P.norm('/')?'/':abs))P.unkid(up,abs.split('/').pop());
     }
     if(!ask&&(v7||P.profile.bsd43)){ /* 4.3BSD's the same: "rm: override protection 644 for name? " (not for a symbolic link) */ /* V7's rm.c: with no -f and a terminal for its input, a file it may not write is asked about first, "rm: name 644 mode ",
                      and goes on to its unlink only after a y; when its input is not a terminal, it is -f */

@@ -36,7 +36,9 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
         rec=!v7&&/R/.test(fl),want=v7?a.slice(first?1:0):a.filter(function(x){return x.charAt(0)!=='-'}),L=[],dirs=[];
     /* V7's own: -r reverses the order, -t sorts newest first (-u and -c by the same time here), -g shows the group for the owner, and -f
        lists each folder's names in the order the folder holds them, with -a and without -l, -t, -s and -r */
-    var rev=v7&&/r/.test(fl),byTime=v7&&/t/.test(fl),grp=v7&&/g/.test(fl),force=v7&&/f/.test(fl);
+    var rev=v7&&/r/.test(fl),byTime=v7&&/t/.test(fl),grp=v7&&/g/.test(fl),force=(v7||P.profile.bsd43)&&/f/.test(fl);
+    /* 4.3BSD's -f too (ls.c fflg): -a, and no -l or -s; every name given, a file too, is listed as a folder is (a file holds no
+       entries), with the names in the order its directory has them on the disk (diskNames); -d still lists the names themselves */
     if(force){all=true;long=false;blocks=false;byTime=false;rev=false}
     function order(x,y,kx,ky){var r=byTime&&x.date-y.date?(y.date>x.date?1:-1):kx<ky?-1:kx>ky?1:0;return rev?-r:r}
     var GN=new Map(); /* -g: each owner's group name, looked up once */
@@ -93,7 +95,8 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
       if(!isLink&&!n){L.push([w+' not found','err']);return}
       F.push({w:w,n:isLink?l:n,link:isLink,dir:!isLink&&!self&&n.type==='d'});
     });
-    if(force)F.forEach(function(f){f.dir=!f.link&&f.n.type==='d'});
+    if(force&&bsd&&!self)F.forEach(function(f){f.dir=true});
+    else if(force&&!bsd)F.forEach(function(f){f.dir=!f.link&&f.n.type==='d'});
     F.sort(function(x,y){return x.dir!==y.dir?(x.dir?1:-1):v7?order(x.n,y.n,x.w,y.w):x.w<y.w?-1:x.w>y.w?1:0});
     var files=[];
     F.forEach(function(f){
@@ -120,10 +123,14 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
         if(v7){L.push([name+' unreadable','err']);continue}
         L.push(['can not access directory '+name,'err']);continue;
       }
-      var ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'});
-      if(!force&&!v7)ents.sort(); /* V7's: sorted below, . and .. with the rest */
-      ents=ents.map(function(k){return [k,n.kids[k]]});
-      if(all)ents=[['.',n],['..',n.parent]].concat(ents);
+      var ents;
+      if(force&&bsd)ents=n.type!=='d'?[]:P.diskNames(n).map(function(k){return [k,k==='.'?n:k==='..'?n.parent:n.kids[k]]});
+      else{
+        ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'});
+        if(!force&&!v7)ents.sort(); /* V7's: sorted below, . and .. with the rest */
+        ents=ents.map(function(k){return [k,n.kids[k]]});
+        if(all)ents=[['.',n],['..',n.parent]].concat(ents);
+      }
       if(v7&&!force)ents.sort(function(x,y){return order(x[1],y[1],x[0],y[0])}); /* compar(): . and .. sorted in with the rest */
       if(bsd&&ents.some(function(e){return name.length+e[0].length+2>1024})){L.push(['ls: filename too long','err']);P.status(1);break}
       if(d.title){gap();L.push(name+':')}

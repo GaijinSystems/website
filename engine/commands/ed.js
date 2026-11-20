@@ -49,6 +49,7 @@ var DES=(function(){
     return io;
   };
 })();
+P.makekey=function(k){var b=(k+"\u0000".repeat(8)).slice(0,8);return DES(b.replace(/\u0000+$/,""),b.charAt(0)+b.charAt(1))}; /* makekey(8): the key's first eight characters through crypt(3), salted with its first two (crypt(1)) */
 function crinit(key){ /* ed.c crinit(): the rotors from makekey's thirteen characters, or null for an empty key */
   if(!key)return null;
   var b=(key+'\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000').slice(0,8);b=DES(b.replace(/\u0000+$/,''),b.charAt(0)+b.charAt(1));

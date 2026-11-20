@@ -1292,8 +1292,9 @@ function lsdate(d){ /* as ls does it: older than six months shows the year inste
 function mk(type,name,o){
   var n={type:type,name:name,owner:OWNER,date:FD,prot:false,bin:false,body:null,size:0,mode:null,dev:null,
     kids:type==='d'?Object.create(null):null,parent:null};
-  return Object.assign(n,o);
+  n=Object.assign(n,o);n.seq=++NSEQ;return n; /* seq: when it was made, for the order a directory holds its names in (diskNames) */
 }
+var NSEQ=0,BOOTSEQ=Infinity; /* each name made or removed counts one; BOOTSEQ: the count once the machine's own files are made */
 var ROOT=mk('d','',{owner:'root',date:SD});ROOT.parent=ROOT;
 function parts(p){return p.split('/').filter(Boolean)}
 var HASLATER=false; /* some file's text comes with a program that loads only when first run (laterText) */
@@ -1375,7 +1376,46 @@ function fileBytes(n){return typeof n.raw==='string'?n.raw:joinLines(textOf(n))}
 function isScript(n){return n.type==='f'&&/x/.test(n.mode||'')&&n.body}
 function dirOf(abs){return abs.slice(0,abs.lastIndexOf('/'))||'/'}
 function nameOf(p){return p.replace(/\/+$/,'').split('/').pop()} /* the last name in a path, a / after it or not */
-function unlink(abs){delete find(dirOf(abs),true).kids[abs.split('/').pop()]} /* the name abs (a symbolic link's own) goes from its folder */
+function unlink(abs){unkid(find(dirOf(abs),true),abs.split('/').pop())} /* the name abs (a symbolic link's own) goes from its folder */
+function unkid(d,k){if(!d||!d.kids||!has(d.kids,k))return;delete d.kids[k];(d.gone||(d.gone=[])).push({k:k,s:++NSEQ})} /* the name k goes from folder d, noted for diskNames */
+/* 4.3BSD's directories as its disk keeps them (ufs_namei.c direnter, dirremove): entries in 512-byte blocks, each 8 bytes and its name
+   with its NUL rounded up to 4. A new name goes after the first entry with that much room to spare (or in a block's empty first entry),
+   else in a new block; a name removed gives its room to the entry before it in its block, or leaves the block's first entry empty.
+   ls -f lists them in that order. What the tape put there goes in the order the machine gives (PH.diskOrder: path to names), what
+   has been made since in turn, as it was made and removed */
+function dsize(k){return 8+((k.length+4)&~3)}
+function diskAdd(E,k){
+  var need=dsize(k);
+  for(var i=0;i<E.length;i++){
+    var e=E[i],used=e.k===null?0:dsize(e.k);
+    if(e.len-used<need)continue;
+    if(e.k===null)e.k=k;else{E.splice(i+1,0,{k:k,len:e.len-used});e.len=used}
+    return;
+  }
+  E.push({k:k,len:512});
+}
+function diskDel(E,k){
+  for(var i=0,off=0;i<E.length;off+=E[i].len,i++){
+    if(E[i].k!==k)continue;
+    if(off%512===0)E[i].k=null;else{E[i-1].len+=E[i].len;E.splice(i,1)}
+    return;
+  }
+}
+function diskNames(n){ /* the names in folder n, . and .. first, in the order its directory has them */
+  var D=n.disk;
+  if(!D){
+    var tape=((PH.diskOrder||{})[pathOf(n)]||'').split(' '),at=function(k){var i=tape.indexOf(k);return i<0?tape.length:i};
+    D=n.disk={e:[],seen:BOOTSEQ};
+    ['.','..'].concat(Object.keys(n.kids).filter(function(k){return n.kids[k].seq<=BOOTSEQ}).sort(function(x,y){return at(x)-at(y)||n.kids[x].seq-n.kids[y].seq})).forEach(function(k){diskAdd(D.e,k)});
+  }
+  var ev=(n.gone||[]).filter(function(g){return g.s>D.seen});
+  Object.keys(n.kids).forEach(function(k){if(n.kids[k].seq>D.seen)ev.push({k:k,s:n.kids[k].seq,add:true})});
+  ev.sort(function(x,y){return x.s-y.s}).forEach(function(e){if(e.add){if(!D.e.some(function(x){return x.k===e.k}))diskAdd(D.e,e.k)}else if(!has(n.kids,e.k))diskDel(D.e,e.k)});
+  D.seen=NSEQ;n.gone=[];
+  D.e.filter(function(e){return e.k!==null&&e.k!=='.'&&e.k!=='..'&&!has(n.kids,e.k)}).forEach(function(e){diskDel(D.e,e.k)}); /* gone some other way */
+  Object.keys(n.kids).sort().forEach(function(k){if(!D.e.some(function(x){return x.k===k}))diskAdd(D.e,k)}); /* a second name (ln) for something older */
+  return D.e.filter(function(e){return e.k!==null}).map(function(e){return e.k});
+}
 function symlink(at,to,mode){put(at,'s',{sym:to,owner:ST.user,date:now(),mode:mode,size:to.length})} /* a symbolic link at at to to, its mode as the system makes them */
 function sys(p,type,o){return put(p,type,Object.assign({owner:'root',date:SD},o))} /* a file of the system's own */
 function hash(s,mod){var h=0;for(var i=0;i<s.length;i++)h=(h*31+s.charCodeAt(i))%mod;return h}
@@ -1720,7 +1760,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   inUse:function(p){return [ST.cwd].concat(RP?(RP.su?[RP.cwd,RP.home]:[RP.home]):[]).some(function(x){return x===p||x.indexOf(p+'/')===0})},
   su:function(sh,name){setRoot(true);if(RP&&name)ARGS=[name];if(RP&&PH.bourne.on&&sh){RP.sh=sh;grammar(shTop())}}, /* sh: the shell the user's /etc/passwd entry names, 'sh' or 'csh', which su starts; name: its $0 */unsu:function(){if(RP&&RP.su){dropRoot();return true}return false},
-  rootHeld:function(){return !!RP}, /* root is held, by su or a root login, whoever the shell says it is now */
+  rootHeld:function(){return !!RP},suNow:function(){return !!(RP&&RP.su)}, /* suNow: the shell is the one an su started */ /* root is held, by su or a root login, whoever the shell says it is now */
   relock:function(on){if(RP)RP.prot.forEach(function(n){n.prot=!!on})}, /* a shell root starts as someone else: root's locks back on, and off again */
   powerOff:function(lines){ /* the end: the picture collapses to a dot, and any key starts it again */
     say(lines||[]);
@@ -1746,7 +1786,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     return on;
   },
   columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
-  dirOf:dirOf,nameOf:nameOf,unlink:unlink,symlink:symlink,
+  dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},cshKid:cshKid,cshKids:function(){return CSHKID},capture:function(cmd,input,then){capture(cmd,then,input)}, /* in a step: cmd run as a child, reading input (lines, or nothing), then(the lines it printed) */symlink:symlink,
   ownEnv:function(on){var was=OWNENV;OWNENV=on;return was},envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
   piped:function(){return !!SINK},bre:bre,safeRe:safeRe,INT:INT,
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
@@ -1759,9 +1799,9 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   env:ENV,runScript:runScript,child:child,keep:keep,exec:execLine,v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
   bourne:{on:false, /* 4.3BSD's sh (on: the machine has it): run(fn) with its grammar; start() one at the terminal; leave(status): exit or ^D in that one, true if it was */
-    run:function(fn){runAs('sh',fn)},bash:function(fn){runAs('bash',fn)},csh:function(fn){runAs('csh',fn)},start:function(bash){bourne(true,true,bash)}, /* start(true): bash on Debian, csh on IRIX */top:function(){var t=BSH[BSH.length-1];return t&&t.tty?(t.bash?'bash':'sh'):null}, /* top(): the shell at the terminal started last, 'sh', 'bash' (Debian) or null */sh:function(){return !CSH}, /* sh: is it sh's grammar now; bash(fn): fn with bash's (Debian) */
+    run:function(fn){runAs('sh',fn)},bash:function(fn){runAs('bash',fn)},csh:function(fn){runAs('csh',fn)},start:function(bash,args){bourne(true,true,bash);if(args)BSH[BSH.length-1].args=args}, /* start(true): bash on Debian, csh on IRIX */top:function(){var t=BSH[BSH.length-1];return t&&t.tty?(t.bash?'bash':'sh'):null}, /* top(): the shell at the terminal started last, 'sh', 'bash' (Debian) or null */sh:function(){return !CSH}, /* sh: is it sh's grammar now; bash(fn): fn with bash's (Debian) */
     dash:function(){return DASH},
-    shells:function(){return BSH.filter(function(t){return t.tty}).map(function(t){return {bash:t.bash,pid:t.pid,start:t.start}})}, /* the shells started at the terminal, oldest first, for ps: {bash, pid, start} */
+    shells:function(){return BSH.filter(function(t){return t.tty}).map(function(t){return {bash:t.bash,pid:t.pid,start:t.start,args:t.args||''}})}, /* the shells started at the terminal, oldest first, for ps: {bash, pid, start, args: the flags it was given} */
     depth:function(){return BSH.length}, /* later(d, env, fn): if a program started since depth d is a shell at the terminal, what its parent goes back to when */
     later:function(d,env,fn){var t=BSH[BSH.length-1];if(BSH.length<=d||!t.tty)return false;if(env)t.was.env=Object.assign({},env);var f0=t.after;t.after=f0?function(){f0();fn()}:fn;return true}, /* it ends: env (if given), then fn() */
     wrapSh:function(){ /* the machine has it, as /bin/sh: sh at the terminal starts one, which exit or ^D ends; sh file and sh -c run theirs with it. The sh it wraps */
@@ -2042,7 +2082,7 @@ function restoreFiles(){
   function folder(p){var d=find(dirOf(p),true);return d&&d.type==='d'&&!under(p)?d:null} /* what it goes in: a folder that is there, and not one left out */
   Object.keys(gone).sort().reverse().forEach(function(p){
     var a=BASE.get(p),d=good(p)&&p!==HOME0&&a&&was(a)===gone[p]&&find(dirOf(p),true); /* the boot home stays: the reload logs in to it */
-    if(d&&d.type==='d')delete d.kids[p.split('/').pop()];
+    if(d&&d.type==='d')unkid(d,p.split('/').pop());
   });
   Object.keys(keep).sort().forEach(function(p){
     var e=keep[p],a=BASE.get(p),ok=good(p)&&okEntry(e),chg=ok&&(e.h!==undefined?!a||was(a)!==e.h:!!a),f=ok&&folder(p),
@@ -2071,6 +2111,7 @@ function restoreFiles(){
     if(t&&t!==ROOT&&d&&to!==p&&(t.type!=='d'||a&&a.n.type==='d'&&ORIG.get(a.n)!==p&&(p+'/').indexOf(to+'/')!==0))d.kids[p.split('/').pop()]=t; /* a second name for a folder only where the system had one (Debian's /bin) */
   });
 }
+BOOTSEQ=NSEQ;
 if(KEEP){
   BASE=new Map();var T0=tree();T0.forEach(function(n,p){BASE.set(p,sig(n))});
   firsts(T0).forEach(function(p,n){ORIG.set(n,p)});
@@ -2355,6 +2396,8 @@ function noRead(word,T){ /* a script that may be run but not read: what the shel
   }
   typeLine(word+(sh==='csh'?': Permission denied':': cannot open'),'err');STATUS=1; /* the Bourne shell's chkopen(): failed(f,badopen); csh, which a file with no #! goes to when it cannot read its first byte: Perror(f) */
 }
+var CSHKID=0; /* 4.3BSD: a csh of its own (csh -c, csh file, a script that starts with #) is running a script: not the login shell */
+function cshKid(fn){CSHKID++;var back=keep();runAs('csh',fn);queue(function(){CSHKID--;back()},true)} /* fn as such a csh, a process of its own */
 function runAs(sh,fn){ /* fn() with the grammar of sh ('sh' or 'csh'; on Debian 'sh' or 'bash') on a machine with both, back as it was once what it queued is done */
   if(PROFILE.bash&&PH.bourne.on){
     if(sh==='sh'&&!DASH){bourne(true);fn();queue(function(){bourne(false)},true);return}
@@ -2406,6 +2449,10 @@ function runOne(s,words,src){
       if(pn.bin||/x/.test(modeOf(pn))){typeLine(word+': cannot execute','err');return}
     }
   }
+  if(B43&&!f&&c.indexOf('/')<0){ /* 4.3BSD: a script of one's own in a directory of PATH (. among them) runs, from there */
+    var PB=(has(ENV,'PATH')?ENV.PATH:'').split(':');
+    for(var pb=0;pb<PB.length;pb++){var sn=find((PB[pb]||'.')+'/'+c,true);if(sn&&sn.type==='f'&&isScript(sn)){c=(PB[pb]||'.')+'/'+c;break}}
+  }
   if(PROGS&&f&&c.indexOf('/')<0&&name===c&&PROGS.has(c)&&!builtinNow(c)){ /* a program: its file may have gone (rm), or the disk under it (a new file system) */
     var there=progThere(c);
     if(PH.wreck.lost&&PH.wreck.lost(word,there))return;
@@ -2416,7 +2463,8 @@ function runOne(s,words,src){
     var n=find(c);
     if(n&&n.bin&&has(CMDS,n.name)){f=CMDS[n.name];name=n.name}
     else if(n&&isScript(n)&&!may(n,'r')){noRead(word,textOf(n));return} /* x but not r: the kernel runs it, and the shell that is to read it cannot */
-    else if(n&&isScript(n)){var T=textOf(n),back=keep();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();runAs(scriptSh(T),function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell. A process of its own: its variables and directory go with it */
+    else if(n&&isScript(n)){var T=textOf(n),back=keep();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();var ssh=scriptSh(T)||(B43&&CSH?((T[0]||'').charAt(0)==='#'?'csh':'sh'):null);if(B43&&(ssh||(CSH?'csh':'sh'))==='csh')cshKid(function(){runScript(T,words.slice())});else runAs(ssh,function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell; with no #!, csh runs a script with sh unless its first character is a # (sh.exec.c
+       texec ENOEXEC, OTHERSH). A process of its own: its variables and directory go with it */
     else if(n){typeLine(word+': cannot execute','err');return}
   }
   if(f&&PH.versionOf&&PH.versionOf(name,args))return; /* a machine whose programs answer --version (Debian's): it has said what each prints */
@@ -2702,6 +2750,7 @@ function envOf(k){
   var sub=/^(\w+)\[([^\]]*)\]$/.exec(k); /* csh: $z[2], the second word; $z[1-2], $z[2-], $z[-2], $z[-] and $z[*] all of them */
   if(sub)return range(wordsOf(sub[1]),varsIn(sub[2]),k).join(' ');
   if(V7M&&k==='0'&&!ARGS[0])return '-sh'; /* the login shell: login runs it as -sh */
+  if(CSHKID&&CSH&&k==='0'&&ARGS[0]===undefined)throw {undefinedVar:k,msg:'No file for $0.'}; /* 4.3BSD's csh -c or -s: no file, so no $0 (sh.dol.c) */
   if(/^\d+$/.test(k))return ARGS[+k]||'';
   if(k==='$')return String(shellPid());
   if(k==='HOME'){var h=homeVar();return h===null?'':h}
@@ -2710,9 +2759,9 @@ function envOf(k){
   if(!CSH&&PH.shellVar){var sv=PH.shellVar(k);if(sv!=null)return sv} /* a machine's shell's own variables, worked out when read (bash's $BASH_VERSION, $UID, $PPID) */
   if(CSH){
     if(k in CSHV)return CSHV[k];
-    var V={argv:ARGS.slice(1).join(' '),status:String(STATUS),home:ST.home,user:ST.user,cwd:ST.cwd,path:(ENV.PATH||'').replace(/:/g,' '),term:ENV.TERM,shell:'/bin/csh',prompt:'% '};
+    var V={argv:ARGS.slice(1).join(' '),status:String(STATUS),home:ST.home,user:ST.user,cwd:ST.cwd,path:(ENV.PATH||'').replace(/:/g,' '),term:ENV.TERM,shell:'/bin/csh',prompt:CSHKID?undefined:'% '}; /* a csh that reads no terminal sets no prompt */
     if(has(V,k)&&V[k]!==undefined)return V[k];
-    if(!SCRIPTS)throw {undefinedVar:k}; /* sh scripts still get the empty string */
+    if(!SCRIPTS||CSHKID)throw {undefinedVar:k}; /* sh scripts still get the empty string; 4.3BSD's csh -c or csh file does not */
   }
   return '';
 }
@@ -3136,7 +3185,7 @@ function groupEnd(s,i){ /* the } that closes a { list; } at i: -1 when s[i] star
   return -2;
 }
 function lastGood(L,cut){while(cut>0){try{parseTree(L.slice(0,cut));break}catch(e){cut--}}return cut} /* how many of the first cut lines make whole commands */
-function walkTree(B,fn){B.forEach(function(n){fn(n);[n.body,n.cond,n.then,n.els].forEach(function(x){if(x)walkTree(x,fn)});(n.arms||[]).forEach(function(a){walkTree(a.body,fn)})})} /* fn on each command of a tree, and of the ones inside it */
+function walkTree(B,fn){B.forEach(function(n){fn(n);[n.body,n.cond,n.then,n.els].forEach(function(x){if(Array.isArray(x))walkTree(x,fn)});(n.arms||[]).forEach(function(a){walkTree(a.body,fn)})})} /* fn on each command of a tree, and of the ones inside it */
 function treeOf(lines,end){ /* parseTree, or null once it has said what was wrong. end: what to say when the lines stop short */
   try{return parseTree(lines)}catch(e){synSay(e===MORE?end||syntaxError('end'):e.message);return null}
 }
@@ -4847,14 +4896,14 @@ function hereJoin(lines,o){ /* lines with each here-document's body taken out: {
   });
   return {lines:out,open:null,n:done.length};
 }
-function capture(cmd,then){ /* in a step: run cmd as a `command` does, then(the lines it printed). A `command` (and $( )) is a child process, as a ( ) is:
+function capture(cmd,then,input){ /* in a step: run cmd as a `command` does, then(the lines it printed). A `command` (and $( )) is a child process, as a ( ) is:
                                its directory, variables, aliases, functions and exit are its own. A $(( )) (SUM) is worked out in the shell itself */
   var sink=[],keepSink,keepIn,own=false,loop,sum=cmd.charAt(0)===SUM,back=null,was,shell,see,ld,lu;
   queue(function(){
     if(SUB>=32){noFork();return}
     var t=PROFILE.bash?dollarParen(cmd):cmd,bad=PROFILE.bash&&!sum&&subBad(t); /* bash: a $( ) inside a $(( )) */
     if(bad){bad.forEach(function(m){typeLine(m,'err')});queue(function(){STATUS=2});return} /* `echo a\`b`: it prints nothing, and its status is 2 */
-    keepSink=SINK;keepIn=STDIN;loop=LOOP;SINK=sink;STDIN=null;
+    keepSink=SINK;keepIn=STDIN;loop=LOOP;SINK=sink;STDIN=input?input.slice():null; /* input: the lines it reads (an editor's filter) */
     SUB++;own=true;
     if(!sum){back=keep();was=SUBSH;shell=SHID;see=JOBSEE;ld=LOOPD;lu=LOOPUP;JOBSEE=PROFILE.bash&&!DASH?(JOBSEE!==null?JOBSEE:SHID):null;SUBSH=SUB;SHID=++SHIDS;LOOPUP=CSH?0:LOOPUP+LOOPD;LOOPD=0;LOOP=null} /* exit in it ends only it; a break or continue there leaves the loops it is in, and so ends it (loop()) */
     execLine(t);

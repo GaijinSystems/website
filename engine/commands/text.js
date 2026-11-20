@@ -96,7 +96,7 @@ cmd('rmdir','remove an empty folder','rmdir dir ...','removes each folder named,
       if(np==='.'||np==='..'){P.typeLine('rmdir: cannot remove . or ..','err');return}
       if(n===P.root||!P.mayPut(n.parent)){P.typeLine('rmdir: '+x+': no permission','err');return}
       if(P.inUse(at)){P.typeLine('rmdir: '+x+' not removed','err');return} /* where su left you */
-      delete n.parent.kids[n.name];
+      P.unkid(n.parent,n.name);
     });
     return;
   }
@@ -111,7 +111,7 @@ cmd('rmdir','remove an empty folder','rmdir dir ...','removes each folder named,
     if(B&&(n.prot||n===P.root||!P.canWrite(at))){P.typeLine('rmdir: '+x+': Permission denied','err');return} /* namei() asks for the folder it is in first */
     if(Object.keys(n.kids).length){P.typeLine(P.profile.perror?'rmdir: '+x+': Directory not empty':'rmdir: '+x+' not empty','err');return}
     if(n.prot||n===P.root||!P.canWrite(at)){P.typeLine(B?'rmdir: '+x+': Permission denied':'rmdir: '+x+' not removed','err');return}
-    delete n.parent.kids[n.name];
+    P.unkid(n.parent,n.name);
   });
 });
 function named(to,a){return to===P.norm(a[1])?a[1]:a[1].replace(/\/+$/,'')+'/'+nameOf(a[0])} /* the target as GNU names it: into a folder, folder/name */
@@ -248,6 +248,7 @@ function mvOn(a,n,from,to,there){ /* V7's mv, once any question has been answere
   var was=P.pathOf(n);
   if((to+'/').indexOf(was+'/')===0&&to!==was){P.typeLine('mv: directory rename only','err');return}
   var parent=P.find(P.dirOf(to)),name=to.split('/').pop();
+  P.renamed(n); /* rename(2): the new name is entered before the old one goes */
   P.unlink(from); /* by the name given: a link has its own */
   parent.kids[name]=n;
   if(from===was){n.name=name;n.parent=parent;P.moved(was,to)} /* moving a link leaves the file where it is */
