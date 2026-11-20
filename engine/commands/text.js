@@ -150,12 +150,16 @@ function gnuCp(a){
   if(there&&there.type==='d'){P.typeLine("cp: cannot overwrite directory '"+tn+"' with non-directory",'err');return}
   copyFile(src,n,to,tn,o);
 }
+function bytesFor(n,to){ /* what a copy of n writes: its lines; a program, which has none here, onto a disk still writes its bytes */
+  var L=P.text(n),t=P.find(to,true);
+  return !L.length&&t&&t.disk&&P.fsize(n)?['\u0000']:L;
+}
 function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
   if(n.prot||!P.may(n,'r')){P.typeLine("cp: cannot open '"+src+"' for reading: Permission denied",'err');return false}
   if(P.immutable(to,true)){P.notPermitted('cp',tn);return false} /* Debian's immutable attribute */
   var ex=P.find(to,true,false,true);
   if(o.force&&ex&&P.unwritable(ex)&&P.canWrite(to))P.unlink(to); /* cp -f: one it cannot open is removed, and made again */
-  if(!P.writeFile(to,P.text(n),false)){
+  if(!P.writeFile(to,bytesFor(n,to),false)){
     var up=P.find(P.dirOf(to));
     P.typeLine("cp: cannot create regular file '"+tn+"': "+(/\/$/.test(tn)?'Not a directory':!up?why(P.dirOf(to)):'Permission denied'),'err');return false;
   }
@@ -219,7 +223,7 @@ cmd('cp','copy a file','cp file1 file2','copies file1 to file2, or into file2 if
   if(P.profile.v7&&P.find(to,true)===n){P.typeLine('cp: cannot copy file to itself.','err');return} /* V7's cp.c: the same device and i-number */
   if(P.profile.bsd43&&P.find(to,true)===n){P.typeLine('cp: '+a[0]+' and '+named(to,a)+' are identical (not copied).','err');P.status(1);return} /* 4.3BSD's cp.c: the same device and i-number */
   if(P.immutable(to,true)){P.notPermitted('cp',named(to,a));return} /* Debian's immutable attribute */
-  if(!P.writeFile(to,P.text(n),false))P.oopsW('cp',a[1],'cp: cannot create '+a[1]);
+  if(!P.writeFile(to,bytesFor(n,to),false))P.oopsW('cp',a[1],'cp: cannot create '+a[1]);
 });
 cmd('mv','move or rename a file','mv file1 file2','renames file1 to file2, or moves it into file2 if that is a folder.',function(a){
   if(P.profile.bash){gnuMv(a);return}

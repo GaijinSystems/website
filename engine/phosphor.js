@@ -444,6 +444,7 @@ var PROFILE=(function(){
     else if(k==='sound')P.sound=yes(v);
     else if(k==='uppercase')P.upper=yes(v);
     else if(k==='persist')P.persist=yes(v);             /* no: the visitor's file changes go at a reload, as a reboot */
+    else if(k==='destroy')P.destroy=yes(v);             /* yes: root may wreck the system as on the real one (rm -r /, a write onto the disk, a new file system), and it then fails to start until reinstalled */
     else if(k==='teletype')P.teletype=yes(v);           /* a Teletype Model 33 instead of the glass, where the machine has one (V7) */
     else if(k==='effects'){var fx=v.toLowerCase();if(/^(auto|full|lite)$/.test(fx))P.effects=fx;else P.problems.push('effects: auto, full or lite')}
     else if(k==='protected')P.protected=P.protected.concat(paths(v));
@@ -1481,6 +1482,11 @@ var DISK=4194304; /* the most a file may hold, in bytes: cat f >> f in a loop fi
 function writeFile(p,lines,append,hop){ /* false if it cannot be written */
   var abs=norm(p),ex=find(abs,true),l=!ex&&find(abs,true,false,true);
   if(l&&l.type==='s')return (hop||0)<8&&writeFile(l.sym.charAt(0)==='/'?l.sym:dirOf(abs)+'/'+l.sym,lines,append,(hop||0)+1); /* a link to nothing: open(2) makes what it names */
+  if(ex&&ex.dev&&ex.disk&&PROFILE.destroy&&PH.wreck.disk){ /* a disk, on a machine that can be wrecked: what its mode lets write onto it goes onto it (nothing, for > alone) */
+    if(!may(ex,'w'))return false;
+    if(lines.length)PH.wreck.disk(ex,abs,lines);
+    return true;
+  }
   if(ex&&ex.dev)return !ex.prot; /* /dev/null and friends swallow it */
   if(ex&&(ex.type==='d'||ex.prot||ex.parent.prot||!mayWrite(ex))||(ex&&OWNED?named(abs)!==ex:!mayPut(dirOf(abs),find(dirOf(abs)))))return false; /* on Unix a file that is there (and reached through no locked folder) takes what the file allows; its folder counts only for making one */
   var old=ex&&append?textOf(ex):[],L=old.open&&lines.length?old.slice(0,-1).concat([old[old.length-1]+plain(lineOf(lines[0])[0])],lines.slice(1)):old.concat(lines); /* after a last line with no newline, what comes goes on in it */
@@ -1790,6 +1796,49 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     queue(function(){if(name)login(name);else prompt(PROFILE.loginPrompt,'login')});
   }
 });
+/* ---------- a machine wrecked (destroy: yes) ----------
+   Where the machine opts in, root may do what really wrecked it: rm -r /, a write onto the disk, a new file system over the
+   root. The machine says what happens (its hooks below); what the engine keeps is a word of its own in this browser, next
+   to the visitor's files (state, mark), which the machine reads at the next start. Until it is put right the machine does
+   not come up: boot(), when it says so, takes the start over and the engine shows no login. Clearing the browser's data for
+   the site, or the machine's own recovery (reinstall), brings it back as it came: the site's files there, the visitor's gone.
+   Hooks a machine sets in its setup, all optional:
+     boot()         at each start, after the terminal's self-test: true when the machine has taken the start over
+     disk(n, abs, lines)   root wrote something onto a file whose node has disk: set (a disk, or a part of one)
+     lost(word, there)   a program is run (there: its file is still there): true once the machine has said what its shell says instead
+     ctrl(k)        a control key (k: 'p' for ^P) while it has taken the start over: true when it has used it
+     mounts         the folders other file systems are mounted on: rm -r takes what is in them, but not the folder
+     virtual        those of them whose file system is the kernel's own (/proc): rm -r takes nothing there
+   and what it may call: state(), mark(o), wipe(keep), waitKey(ms), bootLines(pick), resume(pick), reinstall(). */
+var WKEY=null,WRECKED=false; /* where the word is kept: the files' key with damage in place of files. WRECKED: the machine has the start, and nothing it does changes the files, so none are kept (the browser's data cleared meanwhile stays cleared) */
+PH.wreck={on:!!PROFILE.destroy,boot:null,disk:null,lost:null,ctrl:null,mounts:[],virtual:[],
+  state:function(){ /* what the machine has kept of its damage, or null */
+    if(!PROFILE.destroy||!WKEY)return null;
+    var s=PH.saved(WKEY);return s&&typeof s==='object'&&!Array.isArray(s)?s:null;
+  },
+  mark:function(o){ /* add to it */
+    if(!PROFILE.destroy||!WKEY)return null;
+    var s=Object.assign(PH.wreck.state()||{},o);PH.save(WKEY,s);return s;
+  },
+  wipe:function(keep){ /* the disk as the running system now finds it: nothing on it but what keep names at the top (a file system of another kind there, /proc) */
+    Object.keys(ROOT.kids).forEach(function(k){if(!keep||keep.indexOf(k)<0)delete ROOT.kids[k]});
+  },
+  waitKey:function(ms){ /* a key within ms milliseconds (its name: 'Escape', 'a', 'C-p'), or null when none came. Call it from inside a queued step */
+    return new Promise(function(res){
+      var h=hold(),done=false,t=setTimeout(function(){end(null)},ms);
+      function end(k){if(done)return;done=true;clearTimeout(t);if(KEYS===got)KEYS=null;letGo(h);res(k)}
+      function got(k){end(k)}
+      KEYS=got;
+    });
+  },
+  bootLines:function(pick){bootLines(pick)}, /* the boot section's lines: pick(text) false leaves one out, null stops there */
+  resume:function(pick){WRECKED=false;bootLines(pick);afterBoot()}, /* the machine has come up after all: the rest of its boot lines (pick), the login and the shell */
+  reinstall:function(){ /* installed afresh: the damage and the visitor's files forgotten, and the machine started again */
+    KEEP=false;
+    if(WKEY)PH.save(WKEY,null);
+    PH.save(FKEY,null);
+    location.reload();
+  }};
 if(PH.saved('fill'))document.documentElement.classList.add('fill');
 TELE.on=TELE.ok&&PH.saved('teletype')===true;
 var fxSaved=PH.saved('effects');FX.mode=/^(auto|full|lite)$/.test(fxSaved)?fxSaved:PROFILE.effects;fxApply();
@@ -1862,6 +1911,8 @@ var KEEP=PROFILE.persist!==false&&!(CAT&&CAT.saves==='own'),FKEY=(PH.machine||'t
     var d=location.pathname.replace(/[^\/]*$/,'');return d==='/'?'':':'+d; /* sites sharing one host keep apart by their folder */
   })(),BUDGET=262144,
   BASE=null,LAST=null,OUT=new Set(),ORIG=new Map(),FIELDS=['type','owner','mode','bin','size','ro','hidden','user','del','group','store'];
+WKEY=PROFILE.destroy?FKEY.replace('/files','/damage'):null;
+var PROGS=PROFILE.destroy?new Set(Object.keys(PATHS).filter(function(c){var n=find(PATHS[c]+'/'+c,true);return !!n&&n.type==='f'})):null; /* the programs with a file of their own at the start */
 function scratch(p){return p==='/tmp'||p.indexOf('/tmp/')===0}
 function homeAt(){ /* where a login under another name has taken the boot home (login renames it), or null */
   var a=BASE&&!PROFILE.home&&BASE.get(HOME0);if(!a)return null;
@@ -1914,7 +1965,7 @@ function ser(n,p,at){ /* at: where it is kept; anywhere else it is a link */
   return o;
 }
 function keepFiles(){ /* false when something more than before could not be kept: the disk is full */
-  if(!KEEP||!BASE)return true;
+  if(!KEEP||!BASE||WRECKED)return true;
   var H=homeAt();ASU=H?{user:RP?RP.user:ST.user,home:find(H,true)}:null;
   var now=tree(),keep={},gone={},any=false;
   if(LAST&&LAST.size===now.size&&Array.from(now).every(function(e){var a=LAST.get(e[0]);return a&&same(a,e[1])}))return true; /* nothing changed since */
@@ -2315,6 +2366,18 @@ function runAs(sh,fn){ /* fn() with the grammar of sh ('sh' or 'csh'; on Debian 
   grammar(false);fn();queue(function(){grammar(true)},true); /* a #!/bin/csh script run from sh */
 }
 var CURRENT='',SOURCE=''; /* SOURCE: the command as typed, $variables and all */
+var CSHBUILTIN=new Set(['echo','kill','time','nice','nohup','umask','login','logout','exit','cd','chdir','set','setenv','unsetenv','source','alias','unalias',
+  'history','jobs','fg','bg','wait','dirs','pushd','popd','limit','unlimit','glob','eval','exec','rehash','unhash','hashstat','onintr','notify','stop','suspend','shift','@']);
+function builtinNow(c){ /* is c the running shell's own, which needs no file: csh's echo, bash's printf (V7's sh has no echo of its own) */
+  if(PROFILE.bash)return !!(PH.builtin&&PH.builtin(c));
+  if(CSH)return CSHBUILTIN.has(c);
+  return SV&&SVBUILTIN.has(c);
+}
+function progThere(c){ /* is there still a file to run for c: where it was, or in a folder of PATH */
+  var n=find(PATHS[c]+'/'+c,true);
+  if(n&&n.type==='f')return true;
+  return String(has(ENV,'PATH')?ENV.PATH:'').split(':').some(function(d){var x=find((d||'.')+'/'+c,true);return !!x&&x.type==='f'&&(x.bin||/x/.test(modeOf(x)))});
+}
 function runOne(s,words,src){
   var typed=s; /* the line as typed, blanks and all, for a machine's own fallback (CMS) */
   s=s.trim();
@@ -2342,6 +2405,11 @@ function runOne(s,words,src){
       if(isScript(pn)){c=(PD[pi]||'.')+'/'+c;f=null;break} /* a script: run below, as if typed with its directory */
       if(pn.bin||/x/.test(modeOf(pn))){typeLine(word+': cannot execute','err');return}
     }
+  }
+  if(PROGS&&f&&c.indexOf('/')<0&&name===c&&PROGS.has(c)&&!builtinNow(c)){ /* a program: its file may have gone (rm), or the disk under it (a new file system) */
+    var there=progThere(c);
+    if(PH.wreck.lost&&PH.wreck.lost(word,there))return;
+    if(!there)f=null; /* the shell finds nothing to run */
   }
   if(f&&SV&&c.indexOf('/')<0)svHash(c,1); /* pathlook(): a program found in PATH goes in the hash table */
   if(!f&&c.indexOf('/')>=0){ /* /bin/ls runs ls; any other path is not a program */
@@ -5471,6 +5539,7 @@ function eof(){ /* ^D: end of input, or logout at an empty prompt */
 }
 function ctrlKey(e){
   var k=(e.key||'').toLowerCase();
+  if(PH.wreck.ctrl&&PH.wreck.ctrl(k)){e.preventDefault();return true} /* a wrecked machine's console: ^P, the VAX's halt */
   if(k==='c'){if(String(window.getSelection&&getSelection()))return false;interrupt()}
   else if(k==='d')eof();
   else if(k==='z'&&PROFILE.dos)eof();
@@ -5667,12 +5736,11 @@ function boot(){
   pause(900); /* tube warm-up */
   problems();
   banner();
-  (PROFILE.raw.boot||[]).forEach(function(raw){ /* the machine coming up: "text @ms" waits after the line */
-    var m=raw.match(/^(.*?)\s*@(\d+)$/),t=m?m[1]:raw;
-    t=t.replace(/\{date\}/g,function(){return dateLine(now(),tz())}); /* {date}: what date(1) prints now, as /etc/rc's date does */
-    typeLine(t.replace(/^~\s?/,''),/^~/.test(t)?'dim':'',null,{speed:.12});
-    if(m)pause(+m[2]);
-  });
+  if(PROFILE.destroy&&PH.wreck.boot&&PH.wreck.boot()){WRECKED=true;return} /* wrecked: the machine says how its start fails, and what is typed is the machine's */
+  bootLines();
+  afterBoot();
+}
+function afterBoot(){ /* the visitor's folders put aside, the login, and the shell */
   CLASH.forEach(clashSay);queue(function(){STATUS=0}); /* the visitor's folders the site's new files have taken the place of */
   if(!PROFILE.noLogin){
     if(PH.loginOnReturn){typeLine('');pause(300)} /* the RETURN that wakes the line; its CR LF comes before the prompt */
@@ -5681,6 +5749,17 @@ function boot(){
   }
   welcome();
   prompt();
+}
+function bootLines(pick){ /* the machine coming up: "text @ms" waits after the line. pick(text): false leaves the line out, null stops before it */
+  var R=PROFILE.raw.boot||[];
+  for(var i=0;i<R.length;i++){
+    var raw=R[i],m=raw.match(/^(.*?)\s*@(\d+)$/),t=m?m[1]:raw,k=pick?pick(t.replace(/^~\s?/,'')):true;
+    if(k===null)return;
+    if(!k)continue;
+    t=t.replace(/\{date\}/g,function(){return dateLine(now(),tz())}); /* {date}: what date(1) prints now, as /etc/rc's date does */
+    typeLine(t.replace(/^~\s?/,''),/^~/.test(t)?'dim':'',null,{speed:.12});
+    if(m)pause(+m[2]);
+  }
 }
 function banner(){ /* terminal self-test from the machine's == banner == section; replayed after exit */
   if(TELE.on)return; /* a teletype has no self-test to type */

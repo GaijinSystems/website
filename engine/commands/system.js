@@ -336,6 +336,7 @@ P.command({names:['rm'],path:'/bin',
       if(!n){if(!quiet)P.typeLine('rm: '+x+(P.profile.irix?' non-existent':' nonexistent'),'err');return} /* SVR3's rm.c: "rm: %s non-existent" */
       if(n.type==='d'&&!rec){if(!quiet)P.typeLine('rm: '+x+' directory','err');return}
       var abs=P.norm(x),up=P.find(P.dirOf(abs),true),locked=lockedIn(n,abs,[],up);
+      if(P.wreck.on&&P.isRoot()&&n.type==='d'&&n.parent===up&&(n===P.root||n.name===abs.split('/').pop())){wreckTree(n,x,abs,up);return} /* root, where the machine can be wrecked: all of it, / too */
       if(n===P.root||locked||!P.canWrite(abs)||P.inUse(at)){
         if(quiet&&!ask)return;
         denied=denied||!P.canWrite(locked||abs);
@@ -343,6 +344,36 @@ P.command({names:['rm'],path:'/bin',
         return;
       }
       delete up.kids[abs.split('/').pop()]; /* by the name given: a link has its own */
+    }
+    function wreckTree(top,x,abs,up){
+      /* rm -r as root, as each system's rm.c does it, folder by folder: what is in a folder first, then the folder itself.
+         V7's rm has no rmdir of its own: it runs /bin/rmdir (or /usr/bin/rmdir), and once that has gone, says so for every folder after.
+         The root folder and a folder another file system is mounted on stay (rmdir fails: EBUSY), emptied. 4.3BSD's rm, given /, then
+         loses its place in it at each folder that stayed, and says so even with -f (rm.c: its path is cut back one character too far) */
+      var M=P.wreck.mounts||[],V=P.wreck.virtual||[],bsd=P.profile.bsd43,gnu=P.profile.bash;
+      function rmdirThere(){return ['/bin/rmdir','/usr/bin/rmdir'].some(function(p){var r=P.find(p,true);return !!r&&r.type==='f'})}
+      function name(p){return p.replace(/^\/\//,'/')}
+      function walk(d,path){ /* true when d has gone */
+        if(V.indexOf(path)>=0)return busy(d,path); /* the kernel's own: nothing in it is on the disk */
+        Object.keys(d.kids).forEach(function(k){
+          var c=d.kids[k],p=(path==='/'?'':path)+'/'+k;
+          if(c.type==='d'&&c!==d&&c.parent===d&&c.name===k){
+            var went=walk(c,p);
+            if(went)delete d.kids[k];
+            else if(bsd&&d===P.root&&top===P.root)P.typeLine('rm: internal synchronization error: /, '+k.slice(1)+', '+k,'err');
+          }
+          else delete d.kids[k]; /* a file, a device, a link, or a second name for a folder: only the name goes */
+        });
+        if(P.profile.v7){if(!rmdirThere()){P.typeLine("rm: can't find rmdir");return false}return d!==P.root&&M.indexOf(path)<0}
+        if(d===P.root||M.indexOf(path)>=0)return busy(d,path);
+        return true;
+      }
+      function busy(d,path){ /* rmdir fails: the root, or a folder something is mounted on */
+        if(gnu)P.typeLine("rm: cannot remove '"+name(path)+"': "+(d===P.root?'Is a directory':'Device or resource busy'),'err');
+        else if(!quiet)P.typeLine('rm: '+name(path)+' not removed','err');
+        return false;
+      }
+      if(walk(top,abs===P.norm('/')?'/':abs))delete up.kids[abs.split('/').pop()];
     }
     if(!ask&&(v7||P.profile.bsd43)){ /* 4.3BSD's the same: "rm: override protection 644 for name? " (not for a symbolic link) */ /* V7's rm.c: with no -f and a terminal for its input, a file it may not write is asked about first, "rm: name 644 mode ",
                      and goes on to its unlink only after a y; when its input is not a terminal, it is -f */
@@ -369,6 +400,47 @@ P.command({names:['rm'],path:'/bin',
       if(S){q.open=true;P.say(q);var l=S.length?S.shift():null;if(l&&/^y/.test(l))one(x);next(i+1);return} /* yes() reads its standard input */
       P.ask(q[0],function(l){if(l===P.INT)return;if(l&&/^y/.test(l))one(x);next(i+1)});
     })(0);
+  }});
+
+/* dd, where the machine can be wrecked (Debian and 4.3BSD have their own): V7's dd.c, which 4.3BSD's and System V's keep. Its counts go to the
+   standard error; a record is ibs bytes (512 unless bs= or ibs= says), a short last one the +1. What it reads from a file is the file;
+   from /dev/zero (where there is one) as many records as count= says, and from a disk as many as the disk holds */
+P.command({names:['dd'],path:'/bin',enabled:function(p){return !!p.destroy&&!p.bash&&!p.bsd43},
+  man:{what:'convert and copy a file',syn:'dd [option=value] ...',desc:[
+    'copies the input file (if=, else the standard input) to the output file (of=, else the standard output) in records of ibs= bytes (bs= for both, 512 unless said), count= of them at most, and says how many full and partial records went in and out.']},
+  run:function(a,raw,w){
+    var o={ibs:512,obs:512},num=function(v){var m=/^(\d+)([kbw]?)$/.exec(v);return m?+m[1]*({k:1024,b:512,w:2}[m[2]]||1):NaN};
+    for(var i=1;i<w.length;i++){
+      var m=/^(if|of|ibs|obs|bs|cbs|skip|seek|count|files|conv)=(.*)$/.exec(w[i]);
+      if(!m||(/bs$|^(skip|seek|count|files)$/.test(m[1])&&isNaN(num(m[2])))){P.typeLine('bad arg: '+w[i],'err');return}
+      if(m[1]==='bs'){o.ibs=o.obs=num(m[2])}
+      else o[m[1]]=/^(if|of|conv)$/.test(m[1])?m[2]:num(m[2]);
+    }
+    if(!o.ibs||!o.obs){P.typeLine('counts: cannot be zero','err');return}
+    var L,bytes,src=o.if!==undefined?P.find(o.if):null;
+    if(o.if!==undefined){
+      if(!src||src.type==='d'||src.prot||!P.may(src,'r')){P.typeLine('cannot open: '+o.if,'err');return}
+      if(src.dev){
+        var zero=/(^|\/)zero$/.test(P.pathOf(src)),big=src.disk?(src.blocks||0)*512:0;
+        bytes=zero?(o.count!==undefined?o.count*o.ibs:Infinity):big?(o.count!==undefined?Math.min(o.count*o.ibs,big):big):0;
+        if(bytes===Infinity){bytes=o.of!==undefined&&(P.find(o.of,true)||{}).disk?(P.find(o.of,true).blocks||0)*512:0}
+        L=bytes?['\u0000']:[];
+      }
+      else{L=P.text(src);bytes=P.fsize(src)}
+    }
+    else{L=P.stdin()||[];bytes=P.joined(L).length}
+    if(o.skip)bytes=Math.max(0,bytes-o.skip*o.ibs);
+    if(o.count!==undefined)bytes=Math.min(bytes,o.count*o.ibs);
+    if(!bytes)L=[];
+    if(o.of!==undefined){
+      if(!P.writeFile(o.of,L.length?L:bytes?['\u0000']:[],false)){P.typeLine('cannot create: '+o.of,'err');return}
+      var t=P.find(o.of,true);
+      if(t&&!t.dev&&bytes&&(!src||src.bin||src.dev)){delete t.body;t.bin=true;t.size=bytes} /* a program, or zeros: bytes, not lines */
+    }
+    else if(L.length&&!(src&&(src.bin||src.dev)))P.say(L);
+    var full=function(n){return Math.floor(bytes/n)},part=function(n){return bytes%n?1:0};
+    P.typeLine(full(o.ibs)+'+'+part(o.ibs)+' records in','err');
+    P.typeLine(full(o.obs)+'+'+part(o.obs)+' records out','err');
   }});
 
 })(window.Phosphor);
