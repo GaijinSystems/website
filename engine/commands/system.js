@@ -248,6 +248,21 @@ P.command({names:['su'],path:'/bin',
     'you do not know the root password. yet.']},
   run:function(a){
     var word=P.profile.rootPassword;
+    if(P.profile.bsd43){ /* 4.3BSD's su.c: - and -f first; a name /etc/passwd lacks is "Unknown login"; to become a uid 0 you must be listed in
+                            group 0 (wheel) in /etc/group, or it says so without asking for the password */
+      var A=a.filter(function(x){return x!=='-'&&x!=='-f'}),who=A[0]&&A[0].charAt(0)!=='-'?A[0]:'root',pw=P.passwd(who);
+      if(!pw){P.typeLine('Unknown login: '+who,'err');P.status(1);return}
+      if(+pw[2]===0&&!P.isRoot()){
+        var g0=P.colonRows('/etc/group').filter(function(r){return +r[2]===0})[0];
+        if(g0&&(g0[3]||'').split(',').indexOf(P.st.user)<0){P.typeLine('You do not have permission to su '+who,'err');P.status(1);return}
+      }
+      if(+pw[2]!==0){ /* anyone else: their password, which is never known here (none: a shell as them, the same as this one) */
+        if(P.isRoot()||!pw[1])return;
+        P.ask('Password:',function(){P.pause(900);P.typeLine('Sorry','err');P.status(2)},false,true);
+        return;
+      }
+      a=['root'];
+    }
     if(a[0]&&a[0]!=='root'&&a[0]!==P.st.owner&&a[0]!==P.st.user){P.typeLine('Unknown id: '+a[0]);return}
     if(P.st.user==='root')return;
     P.ask('Password:',function(line){

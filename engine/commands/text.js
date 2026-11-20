@@ -504,13 +504,20 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     if(scan(P.text(nd),x)&&quiet&&gnu)stop=true;
   })});
   P.queue(function(){P.status(dead||bad&&!(gnu&&quiet&&total)?2:total?0:1)}); /* after its messages, which would make it 1 */
-},function(p){return p.v7}); /* V7's grep has a -h of its own */
+},function(p){return p.v7||p.bsd43}); /* V7's grep has a -h of its own, and 4.3BSD's /usr/ucb/grep says it does not know it */
 function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -h -s -v -b -l -c -n and -e; no pattern, status 2 and nothing said.
                      4.3BSD's /bin/grep is the same program, with -i for -y and -w for whole words, and a file it cannot open perror()'d and passed by (status 2);
-                     /usr/ucb/grep, which a path finds first, says the same */
+                     /usr/ucb/grep, which a path finds first, says the same, but reads its flags as below */
   var i=0,fl={},re,bsd=P.profile.bsd43;
   function st(n){P.queue(function(){P.status(n)})}
   for(;i<w.length&&w[i].charAt(0)==='-';i++){
+    if(bsd){ /* ucb/grep.c, which the path finds first: every letter of the word in turn; one it does not know (-h among them) is said and
+                passed over (real 4.3BSD under simh: grep -h red d d said grep: unknown flag, then the lines with d: before each) */
+      var cs=w[i].slice(1),ee=false;
+      for(var j=0;j<cs.length;j++){var cj=cs.charAt(j);if(cj==='e'){ee=true;break}if('vbiylcwsn'.indexOf(cj)<0){P.typeLine('grep: unknown flag','err');continue}fl[cj==='i'?'y':cj]=true}
+      if(ee){i++;break}
+      continue;
+    }
     var c=w[i].charAt(1);
     if(c==='e'){i++;break}
     if(!c||(bsd?'iwyhsvblcn':'yhsvblcn').indexOf(c)<0){P.typeLine('grep: unknown flag','err');st(2);return} /* errexit */
@@ -1303,6 +1310,12 @@ builtin(['['],function(a,raw,words){ /* V7 had no [: its machine switches it off
 cmd('expr','evaluate an expression','expr arg ...','prints the value. + - * / % and comparisons, spaces between everything.',function(a,raw,words){
   var w=words.slice(1),v=w[0];
   if(P.profile.perror&&!w.length){P.typeLine('syntax error','err');return}
+  if(P.profile.bsd43&&{length:2,substr:4,index:3}[v]===w.length){ /* 4.3BSD's expr.y: length s, substr s from n (from 1; before 1 its loop runs off the end: nothing), index s chars (where
+                                                                      the first of them is, from 1, else 0) */
+    var r=v==='length'?String(w[1].length):v==='substr'?((parseInt(w[2],10)||0)<1?'':w[1].slice((parseInt(w[2],10)||0)-1).slice(0,Math.max(0,parseInt(w[3],10)||0)))
+      :String((function(){for(var k=0;k<w[1].length;k++)if(w[2].indexOf(w[1].charAt(k))>=0)return k+1;return 0})());
+    P.typeLine(r);P.status(r==='0'||r===''?1:0);return;
+  }
   for(var i=1;i<w.length;i+=2){
     var o=w[i],x=w[i+1],n=parseInt(v,10),m=parseInt(x,10);
     if(x===undefined||(/^[-+*\/%]$/.test(o)&&(isNaN(n)||isNaN(m)))){P.typeLine('expr: syntax error','err');return}

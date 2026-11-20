@@ -1749,6 +1749,14 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     Object.keys(CSHV).forEach(function(k){delete CSHV[k]});hist=[];hi=0;TH.l=[];TH.i=0;
     if(!TELE.on)PH.clear(); /* paper stays where it is */
     pause(500);banner();prompt(PROFILE.loginPrompt,'login');
+  },
+  relogin:function(name){ /* the shell's login builtin (csh, sh): it becomes /bin/login on the same terminal, with no self-test, and login takes name as if typed;
+                             the shells it was started from are not gone back to */
+    dropRoot();endJobs();KEPT.length=0;if(BSH[0]&&BSH[0].was)ARGS=BSH[0].was.args;BSH.length=0;grammar(shTop());
+    LOGOUT=true;PH.aliases=PROFILE.aliases.slice();
+    Object.keys(ENV).forEach(function(k){delete ENV[k]});Object.assign(ENV,ENV0);
+    Object.keys(CSHV).forEach(function(k){delete CSHV[k]});hist=[];hi=0;TH.l=[];TH.i=0;
+    queue(function(){if(name)login(name);else prompt(PROFILE.loginPrompt,'login')});
   }
 });
 if(PH.saved('fill'))document.documentElement.classList.add('fill');
@@ -5103,6 +5111,11 @@ function run(raw){
   if(hj&&hj.n){typed=hj.lines.join('\n');raw=PROFILE.bash?dollarParen(typed):typed}
   var oq=openQuote(raw);
   if(!oq&&splitCmds(raw).semi){synSay(syntaxError(';'));nextPrompt();return} /* bash: echo a & ; echo b */
+  if(oq&&CSH&&B43&&/\\$/.test(typed)){ /* 4.3BSD csh (sh.lex.c word): a backslash before the newline in quotes keeps the newline in the word,
+                                         without the backslash, and the line goes on on the next, which it reads with no prompt */
+    nextLine(function(l){if(l!==null)run(typed.slice(0,-1)+'\n'+l);else{typeLine('Unmatched '+oq+'.','err');nextPrompt()}},'');
+    return;
+  }
   if(oq&&CSH){typeLine('Unmatched '+oq+'.','err');nextPrompt();return} /* csh reads no further line for it */
   if(oq){ /* sh and bash: the quoted text goes on on the next line */
     nextLine(function(l){
@@ -5223,12 +5236,13 @@ function enter(){
   }
   if((CSH||bashy())&&/!/.test(cmd)){ /* !! the last command, !n that one, !word the last that began so */
     var bad=null,had=cmd;
-    cmd=cmd.replace(/!(!|\$|-\d+|\d+|[a-zA-Z]\w*)/g,function(m,x,at,s){
+    cmd=cmd.replace(B43&&CSH?/!(!|\$|-\d+|\d+|[^:\s\\}(=~][^:\s\\}]*)/g:/!(!|\$|-\d+|\d+|[a-zA-Z]\w*)/g,function(m,x,at,s){ /* 4.3BSD's gethent: !word runs
+      to a colon, blank, backslash or }, quotes and all; ! before a blank ( = or ~ is itself; the first event not found is the error */
       if(PROFILE.bash&&((s.slice(0,at).match(/'/g)||[]).length%2||s.slice(at-2,at)==='${'))return m; /* bash leaves '...' alone, and ${!x[@]} */
       if(s.charAt(at-1)==='\\')return m; /* \! is no history: csh's alias x 'cmd \!$' */
       var last=hist[hist.length-1];
       var v=x==='!'?last:x==='$'?(last===undefined?undefined:last.trim().split(/\s+/).pop()):/^-/.test(x)?hist[hist.length+(+x)]:/^\d/.test(x)?hist[+x-1]:hist.slice().reverse().filter(function(h){return h.indexOf(x)===0})[0];
-      if(v===undefined){bad=PROFILE.bash?'bash: '+m+': event not found':x+': Event not found.';return ''}
+      if(v===undefined){if(B43&&bad)return '';bad=PROFILE.bash?'bash: '+m+': event not found':x+': Event not found.';return ''}
       return v;
     });
     if(bad){typeLine(bad,'err');prompt();return}
