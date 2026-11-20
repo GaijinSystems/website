@@ -1095,6 +1095,7 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
         var was=el.children[i];
         if(was&&i!==r&&sameRow(was,lines[i]))continue;
         var d=document.createElement('div');d.className='line';
+        if(lines[i].indexOf('\u0005')>=0){styledRow(d,lines[i],i===r?c:-1);if(was)el.replaceChild(d,was);else el.appendChild(d);continue} /* runs in a machine's colours or styles (.k0 to .kf), as typeLine has them */
         if(i===r){
           var t=lines[i].padEnd(c),cu=document.createElement('span');cu.className='fcur';
           d.appendChild(document.createTextNode(t.slice(0,c)));
@@ -1141,6 +1142,16 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
   function guard(fn){try{fn()}catch(e){if(S.onThrow)S.onThrow(e);else throw e}}
   function arm(t){if(t.id!=null)return;if(t.every)t.id=setInterval(t.fn,t.ms);else{var ms=t.left!=null?t.left:t.ms;t.due=performance.now()+ms;t.id=setTimeout(t.fn,ms)}}
   function halt(t){if(t.id==null)return;if(t.every)clearInterval(t.id);else{clearTimeout(t.id);t.left=Math.max(0,t.due-performance.now())}t.id=null}
+  function styledRow(d,t,c){ /* \u0005 and a hex digit starts a run in that class, \u0005 and anything else ends it; c: the cursor's column, or -1 */
+    var runs=[],k='',col=0;
+    t.replace(/\u0005([\s\S]?)|[^\u0005]+/g,function(m,x){if(m.charAt(0)==='\u0005')k=/^[0-9a-f]$/i.test(x)?'k'+x.toLowerCase():'';else runs.push({k:k,t:m});return ''});
+    if(c>=0){var vis=runs.reduce(function(n,u){return n+u.t.length},0);if(vis<=c)runs.push({k:'',t:' '.repeat(c-vis+1)})}
+    runs.forEach(function(u){
+      function put(txt,cur){if(!txt)return;var n;if(cur||u.k){n=document.createElement('span');n.className=cur?'fcur':u.k;n.textContent=txt}else n=document.createTextNode(txt);d.appendChild(n)}
+      if(c>=col&&c<col+u.t.length){var j=c-col;put(u.t.slice(0,j));put(u.t.charAt(j),true);put(u.t.slice(j+1))}else put(u.t);
+      col+=u.t.length;
+    });
+  }
   function sameRow(d,t){ /* against the row itself: a program may have marked it up since */
     var k=d.firstChild;
     return k?d.childNodes.length===1&&k.nodeType===3&&k.data===t:!t;
@@ -1478,7 +1489,7 @@ function writeFile(p,lines,append,hop){ /* false if it cannot be written */
   return true;
 }
 function newMode(type){ /* what creat(2) and mkdir make on V7: 0666 or 0777 less the umask (undefined elsewhere: modeOf's own) */
-  if(!V7M&&!B43&&!IRX)return undefined; /* 4.3BSD's and IRIX's: the umask its csh and sh set, 022 at login */
+  if(!V7M&&!B43&&!IRX&&!PROFILE.bash)return undefined; /* 4.3BSD's and IRIX's: the umask its csh and sh set, 022 at login; Debian's, the umask bash has (the machine sets it) */
   var m=(type==='d'?511:438)&~V7.umask,r='rwxrwxrwx',o=type==='d'?'d':'-';
   for(var i=0;i<9;i++)o+=m&(256>>i)?r.charAt(i):'-';
   return o;
@@ -2333,6 +2344,7 @@ function runOne(s,words,src){
     else if(n&&isScript(n)){var T=textOf(n),back=keep();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();runAs(scriptSh(T),function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell. A process of its own: its variables and directory go with it */
     else if(n){typeLine(word+': cannot execute','err');return}
   }
+  if(f&&PH.versionOf&&PH.versionOf(name,args))return; /* a machine whose programs answer --version (Debian's): it has said what each prints */
   if(f&&!NOH[name]&&args.indexOf(PROFILE.bash?'--help':'-h')>=0&&has(MAN,name)){typeLine((PROFILE.bash?'Usage: ':'usage: ')+MAN[name].syn);return} /* GNU's tools take -h for other things */
   if(f){
     CURRENT=name;
@@ -2345,7 +2357,7 @@ var ARGS=PROFILE.bash?['-bash']:[]; /* $0 $1 ... of the script that is running. 
 var VAR_AT,VAR_ALL,VARRES={};varRe(); /* csh also has $?name: is it set. VAR_AT: sticky, for varAt; VARRES: csh's and sh's pair, made once each */
 function varRe(){
   var r=VARRES[CSH];
-  if(!r){var v=CSH?'\\$(\\?\\w+|#\\w+|\\w+\\[[^\\]\\s]*\\]|\\w+|\\{\\w+\\}|\\?|\\$|#|\\*)':'\\$(\\w+|\\{\\w+\\}'+(PROFILE.bash?'|\\{[#!]?\\w+\\[[^\\]}]*\\]\\}|\\{#\\w+\\}|\\{(?:\\w+|[@*]):(?![-=?+])[^}]*\\}':'')+'|@|\\?|\\$|#|\\*|!'+(V7M?'|-':'')+')';r=VARRES[CSH]=[new RegExp(v,'y'),new RegExp(v,'g')]}
+  if(!r){var v=CSH?'\\$(\\?\\w+|#\\w+|\\w+\\[[^\\]\\s]*\\]|\\w+|\\{\\w+\\}|\\?|\\$|#|\\*)':'\\$(\\w+|\\{\\w+\\}'+(PROFILE.bash?'|\\{[#!]?\\w+\\[[^\\]}]*\\]\\}|\\{#\\w+\\}|\\{(?:\\w+|[@*]):(?![-=?+])[^}]*\\}':'')+'|@|\\?|\\$|#|\\*|!'+(V7M||PROFILE.bash?'|-':'')+')';r=VARRES[CSH]=[new RegExp(v,'y'),new RegExp(v,'g')]}
   VAR_AT=r[0];VAR_ALL=r[1];
 }
 function varsIn(t,dq){ /* dq: inside " ", where "${x[@]}" is a word for each element. Without a ${ (or in csh and V7's sh) VAR_ALL finds each */
@@ -2620,6 +2632,7 @@ function envOf(k){
   if(k==='HOME'){var h=homeVar();return h===null?'':h}
   if((k==='USER'||k==='LOGNAME'&&!B43)&&!OWNENV&&!V7M)return ST.user; /* V7's login sets HOME and PATH only (login.c envinit) */
   if(has(ENV,k))return ENV[k];
+  if(!CSH&&PH.shellVar){var sv=PH.shellVar(k);if(sv!=null)return sv} /* a machine's shell's own variables, worked out when read (bash's $BASH_VERSION, $UID, $PPID) */
   if(CSH){
     if(k in CSHV)return CSHV[k];
     var V={argv:ARGS.slice(1).join(' '),status:String(STATUS),home:ST.home,user:ST.user,cwd:ST.cwd,path:(ENV.PATH||'').replace(/:/g,' '),term:ENV.TERM,shell:'/bin/csh',prompt:'% '};
@@ -2715,7 +2728,7 @@ function pexp(k){ /* bash 5.2's and dash 0.5.12's ${...} with an operator (subst
   var L=at?(sub!==null?(n==='PIPESTATUS'?PIPEST.map(String):arrVals(n)):ARGS.slice(1)):null;
   var val=at?L.join(' '):envOf(sub!==null?'{'+n+'['+sub+']}':/^\d+$/.test(n)?n:'{'+n+'}');
   var set=at?L.length>0:/^\d+$/.test(n)?n==='0'||+n<ARGS.length:/^[#?$-]$/.test(n)?true:n==='!'?LASTBG!=='':sub!==null?(function(){var x=arrKey(n,varsIn(sub));return x!==null&&arrGet(n,x)!==undefined})():
-    has(ENV,n)||n==='HOME'&&homeVar()!==null||(n==='USER'||n==='LOGNAME'&&!B43)&&!OWNENV;
+    has(ENV,n)||n==='HOME'&&homeVar()!==null||(n==='USER'||n==='LOGNAME'&&!B43)&&!OWNENV||!CSH&&!!PH.shellVar&&PH.shellVar(n)!=null;
   var colon=op.charAt(0)===':',o=colon?op.slice(1):op;
   if(/^[-=?+]$/.test(o)){
     var empty=!set||colon&&val==='';
