@@ -34,9 +34,9 @@ P.command({names:['who'],path:'/bin',
       P.say([row(P.st.owner,'console',P.fileDate),row(P.st.user,tt,P.st.login)]);
       return;
     }
-    var me=P.st.user.padEnd(9)+(P.profile.csh?'tty02    ':'tty0     ')+P.short(P.st.login);
+    var me=P.st.user.padEnd(9)+(P.profile.irix?'ttyd2    ':P.profile.csh?'tty02    ':'tty0     ')+P.short(P.st.login); /* IRIX: serial port 2 is ttyd2 */
     if(a[0]==='am'&&a[1]==='i'){P.typeLine((P.profile.perror?P.st.hostname+'!':'')+me);return}
-    P.say([P.st.owner.slice(0,8).padEnd(9)+'console  '+P.short(P.fileDate),me]);
+    P.say([P.st.owner.slice(0,8).padEnd(9)+'console  '+P.short(P.consoleOn||P.fileDate),me]); /* consoleOn: when the owner logged in on the console, on a machine that has just booted */
   }});
 
 P.command({names:['whoami'],

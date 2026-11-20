@@ -121,10 +121,10 @@ P.command({names:['unalias'],noHelpFlag:true,enabled:function(p){return p.bash},
   }});
 
 var ECHOESC={a:'\x07',b:'\b',e:'\x1b',E:'\x1b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v','\\':'\\'};
-function echoEscapes(t,ext){ /* echo's backslash escapes: dash's \0nnn \a \b \c \f \n \r \t \v \\; bash's -e (ext) adds \e \E \xHH \uHHHH \UHHHHHHHH.
-  \c: nothing more, not even the newline. {t, cut} */
+function echoEscapes(t,ext,sv){ /* echo's backslash escapes: dash's \0nnn \a \b \c \f \n \r \t \v \\; bash's -e (ext) adds \e \E \xHH \uHHHH \UHHHHHHHH.
+  sv: System V's (SVR3's echo.c and sh's), which has no \a. \c: nothing more, not even the newline. {t, cut} */
   var cut=false;
-  t=t.replace(ext?/\\(0[0-7]{0,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[abceEfnrtv\\])/g:/\\(0[0-7]{0,3}|[abcfnrtv\\])/g,function(m,x){
+  t=t.replace(ext?/\\(0[0-7]{0,3}|x[0-9A-Fa-f]{1,2}|u[0-9A-Fa-f]{1,4}|U[0-9A-Fa-f]{1,8}|[abceEfnrtv\\])/g:sv?/\\(0[0-7]{0,3}|[bcfnrtv\\])/g:/\\(0[0-7]{0,3}|[abcfnrtv\\])/g,function(m,x){
     if(cut)return '';
     var c=x.charAt(0);
     if(c==='c'){cut=true;return '\u0000'}
@@ -142,13 +142,14 @@ P.command({names:['echo'],core:true,path:'/bin',noHelpFlag:true, /* echo -h prin
   run:function(a,raw,words){
     var n=words[1]==='-n',t=words.slice(n?2:1).join(' '),esc=null;
     if(P.bourne.dash())esc='dash'; /* dash's echo: -n and nothing else, and the backslash escapes always */
+    else if(P.profile.irix&&P.bourne.sh()){n=false;t=words.slice(1).join(' ');esc='sysv'} /* System V's sh (SVR3's sh/echo.c, as /bin/echo): no -n, which it prints, and the backslash escapes always */
     else if(P.profile.bash){ /* bash's echo: -n, -e (the backslash escapes) and -E (none, as without), in any words that are only those letters */
       var i=1,e=false;n=false;
       for(;i<words.length&&/^-[neE]+$/.test(words[i]);i++)words[i].slice(1).split('').forEach(function(c){if(c==='n')n=true;else e=c==='e'});
       t=words.slice(i).join(' ');
       if(e)esc='bash';
     }
-    if(esc){var r=echoEscapes(t,esc==='bash'),L=r.t.split('\n');L.open=n||r.cut;P.say(L);return}
+    if(esc){var r=echoEscapes(t,esc==='bash',esc==='sysv'),L=r.t.split('\n');L.open=n||r.cut;P.say(L);return}
     P.typeLine(t,null,null,n?{open:true}:null);
   }});
 

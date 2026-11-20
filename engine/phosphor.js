@@ -507,6 +507,7 @@ var PROFILE=(function(){
   var VARS={site:SITE||P.host,hostname:P.host,owner:P.owner,email:P.email,year:String(P.year)};
   function fill(t){return String(t).replace(/\{(site|hostname|owner|email|year)\}/g,function(m,k){return VARS[k]})}
   P.fill=fill;
+  P.loginPrompt=fill(P.loginPrompt); /* {hostname} in it: getty's $HOSTNAME (IRIX's /etc/gettydefs) */
   function up(t){return P.upper?String(t).toUpperCase():t}
   P.fold=function(t){return P.caseless?String(t).toLowerCase():String(t)}; /* names, as this machine sees them */
   P.up=up;
@@ -572,7 +573,10 @@ PROFILE.v7=!PROFILE.bash&&!PROFILE.csh&&!PROFILE.noUnix&&!PROFILE.dos;
 var V7M=PROFILE.v7; /* Version 7: its sh (and nothing else) is the shell; what only V7's sh and tools do is gated on it */
 PROFILE.bsd43=!!(PROFILE.csh&&PROFILE.perror); /* 4.3BSD: csh, with Berkeley's perror wording; what only its csh and tools do is gated on it */
 var B43=PROFILE.bsd43;
+PROFILE.irix=!!(PROFILE.csh&&PROFILE.sysv); /* IRIX: csh, with System V's userland (SVR3's commands, its sh); what only it does is gated on it */
+var IRX=PROFILE.irix;
 function V7SH(){return V7M||B43&&!CSH} /* V7's sh reading: on V7, or 4.3BSD's /bin/sh (V7's own) while it runs */
+function BRACESH(){return V7SH()||IRX&&!CSH} /* the Bourne shell's ${name-word} and the like: V7's, and System V's (with the : forms) on IRIX */
 var V7={umask:2,ro:Object.create(null),trap:[], /* V7's sh: the umask login.c set (umask(02)), its readonly names, its traps by signal number */
   fresh:function(){this.ro=Object.create(null);this.trap=[]}}; /* a new sh: none of its parent's readonly names or traps */
 var DASH=false,DLN0=0,DSKIP=0,DAT=0; /* Debian's /bin/sh is dash 0.5.12: while one runs (bourne()), POSIX grammar and dash's messages. DLN0, DSKIP: where the
@@ -1474,7 +1478,7 @@ function writeFile(p,lines,append,hop){ /* false if it cannot be written */
   return true;
 }
 function newMode(type){ /* what creat(2) and mkdir make on V7: 0666 or 0777 less the umask (undefined elsewhere: modeOf's own) */
-  if(!V7M&&!B43)return undefined; /* 4.3BSD's: the umask its csh and sh set, 022 at login */
+  if(!V7M&&!B43&&!IRX)return undefined; /* 4.3BSD's and IRIX's: the umask its csh and sh set, 022 at login */
   var m=(type==='d'?511:438)&~V7.umask,r='rwxrwxrwx',o=type==='d'?'d':'-';
   for(var i=0;i<9;i++)o+=m&(256>>i)?r.charAt(i):'-';
   return o;
@@ -1508,7 +1512,16 @@ function octMode(n){ /* a file's mode as an octal number, as %o prints st_mode's
   return v.toString(8);
 }
 function links(n){return n.type!=='d'?1:2+Object.keys(n.kids).filter(function(k){return n.kids[k].type==='d'}).length}
+function svRow(name,n,o){ /* IRIX's ls -l (SVR3.1's ls.c pentry()): the mode, %4d links, %-9.9s the owner and %-9.9s the group (-o the owner only, -g the group
+                              only, -n their numbers), %7ld the size (a device's %3d,%3d), the date, the name. The group is the owner's in /etc/passwd */
+  o=o||{own:true,grp:true};
+  var pw=colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],uid=pw?pw[2]:'0',gid=n.gid!==undefined?String(n.gid):pw?pw[3]:'0',
+      gr=colonRows('/etc/group').filter(function(r){return r[2]===gid})[0],own=o.num?uid:n.owner,grp=o.num?gid:gr?gr[0]:gid;
+  var sz=n.dev?String(n.dev[0]).padStart(3)+','+String(n.dev[1]).padStart(3):String(fsize(n)).padStart(7);
+  return [modeOf(n)+String(links(n)).padStart(4)+' '+(o.own?String(own).slice(0,9).padEnd(9):'')+(o.grp?String(grp).slice(0,9).padEnd(9):'')+sz+' '+lsdate(n.date)+' '+name+(n.type==='s'?' -> '+n.sym:''),n.prot?'dim':''];
+}
 function longRow(name,n,grp){ /* grp: 4.3BSD's ls -g, the group after the owner (%-9.9s) */
+  if(IRX)return svRow(name,n,grp&&typeof grp==='object'?grp:null);
   var O=PROFILE.lsOwner,Z=PROFILE.lsSize; /* widths differ by system: 6 and 7 on V7, 9 and 8 on 4.3BSD (ls.c's %-9.9s and %8ld; its devices %3d,%4d) */
   var sz=n.dev?(String(n.dev[0]).padStart(3)+','+String(n.dev[1]).padStart(B43?4:3)).padStart(Z):String(fsize(n)).padStart(Z);
   return [modeOf(n)+(PROFILE.lsTight?'':' ')+String(links(n)).padStart(2)+' '+n.owner.slice(0,O).padEnd(O)+(grp!==undefined?String(grp).slice(0,9).padEnd(9):'')+sz+' '+lsdate(n.date)+' '+name+(n.type==='s'?' -> '+n.sym:''),n.prot?'dim':''];
@@ -1720,9 +1733,9 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     if(on!==undefined){TELE.on=!!on;ttGetty();TELE.free=0;PH.save('teletype',on?true:null)}
     return TELE.on;
   },
-  env:ENV,runScript:runScript,child:child,keep:keep,exec:execLine,v7:V7M||B43?V7:null,newMode:newMode,isRoot:isRoot,statusNow:function(){return STATUS},links:links,
+  env:ENV,runScript:runScript,child:child,keep:keep,exec:execLine,v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
   bourne:{on:false, /* 4.3BSD's sh (on: the machine has it): run(fn) with its grammar; start() one at the terminal; leave(status): exit or ^D in that one, true if it was */
-    run:function(fn){runAs('sh',fn)},bash:function(fn){runAs('bash',fn)},start:function(bash){bourne(true,true,bash)},top:function(){var t=BSH[BSH.length-1];return t&&t.tty?(t.bash?'bash':'sh'):null}, /* top(): the shell at the terminal started last, 'sh', 'bash' (Debian) or null */sh:function(){return !CSH}, /* sh: is it sh's grammar now; bash(fn): fn with bash's (Debian) */
+    run:function(fn){runAs('sh',fn)},bash:function(fn){runAs('bash',fn)},csh:function(fn){runAs('csh',fn)},start:function(bash){bourne(true,true,bash)}, /* start(true): bash on Debian, csh on IRIX */top:function(){var t=BSH[BSH.length-1];return t&&t.tty?(t.bash?'bash':'sh'):null}, /* top(): the shell at the terminal started last, 'sh', 'bash' (Debian) or null */sh:function(){return !CSH}, /* sh: is it sh's grammar now; bash(fn): fn with bash's (Debian) */
     dash:function(){return DASH},
     shells:function(){return BSH.filter(function(t){return t.tty}).map(function(t){return {bash:t.bash,pid:t.pid,start:t.start}})}, /* the shells started at the terminal, oldest first, for ps: {bash, pid, start} */
     depth:function(){return BSH.length}, /* later(d, env, fn): if a program started since depth d is a shell at the terminal, what its parent goes back to when */
@@ -2083,8 +2096,8 @@ function shTop(){ /* is the shell reading now a Bourne shell: one started since 
   if(RP&&RP.su&&RP.sh&&BSH.length<=RP.bsh)return RP.sh==='sh';
   return BSH.length>0&&!BSH[BSH.length-1].bash;
 }
-function bourne(on,tty,bash){ /* a Bourne shell starts (tty: at the terminal) or ends. bash: on Debian, a bash at the terminal instead, which ends the same way */
-  if(on){BSH.push({tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign({},ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs()}:null});if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?'bash':'sh']}if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
+function bourne(on,tty,bash){ /* a Bourne shell starts (tty: at the terminal) or ends. bash: on Debian, a bash at the terminal instead (on IRIX, a csh), which ends the same way */
+  if(on){BSH.push({tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign({},ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs()}:null});if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
   if(!BSH.length)return;
   var b=BSH.pop(),w=b.was;
   if(w){if(w.back)w.back();refill(ENV,w.env);if(find(w.cwd,true))ST.cwd=w.cwd;ARGS=w.args;DLN0=w.ln[0];DSKIP=w.ln[1];PH.aliases=w.al}
@@ -2338,7 +2351,7 @@ function varRe(){
 function varsIn(t,dq){ /* dq: inside " ", where "${x[@]}" is a word for each element. Without a ${ (or in csh and V7's sh) VAR_ALL finds each */
   var was=DQ;DQ=!!dq;
   try{
-    if(V7SH()&&t.indexOf('${')>=0)return v7Vars(t);
+    if(BRACESH()&&t.indexOf('${')>=0)return v7Vars(t);
     if(!PROFILE.bash||CSH||t.indexOf('${')<0)return t.replace(VAR_ALL,function(m,k){return envOf(k)});
     var o='',m,i=0,j;
     while((j=t.indexOf('$',i))>=0){if((m=varAt(t,j))){o+=t.slice(i,j)+envOf(m[1]);i=j+m[0].length}else{o+=t.slice(i,j+1);i=j+1}}
@@ -2346,7 +2359,9 @@ function varsIn(t,dq){ /* dq: inside " ", where "${x[@]}" is a word for each ele
   }finally{DQ=was}
 }
 function v7Vars(t){ /* V7's sh (macro.c getch): $name and the specials as varsIn has them, and ${name}, ${name-word}, ${name=word}, ${name?word}, ${name+word}.
-                        The word runs to the first } not inside a ${ } of its own (skipto, copyto); none, or a name that is not one, is "bad substitution" */
+                        The word runs to the first } not inside a ${ } of its own (skipto, copyto); none, or a name that is not one, is "bad substitution".
+                        System V's (SVR3's macro.c, IRIX): also ${name:-word} and the rest, for which a null value counts as unset (its "null and unset
+                        fix"), and ${name?} says "parameter null or not set" */
   var o='',i=0,j,m;
   function bad(){throw {arith:'bad substitution',v7:true}}
   while(i<t.length){
@@ -2356,18 +2371,20 @@ function v7Vars(t){ /* V7's sh (macro.c getch): $name and the specials as varsIn
     if(t.charAt(j+1)!=='{'){VAR_AT.lastIndex=j;m=VAR_AT.exec(t);if(m){o+=envOf(m[1]);i=j+m[0].length}else{o+='$';i=j+1}continue}
     m=/^([A-Za-z_]\w*|[\d*@$!#?-])/.exec(t.slice(j+2));
     if(!m)bad();
-    var n=m[1],k=j+2+n.length,op=t.charAt(k);
+    var n=m[1],k=j+2+n.length,op=t.charAt(k),nul=false;
     if(op==='}'){o+=envOf(/^[A-Za-z_]/.test(n)?'{'+n+'}':n);i=k+1;continue}
+    if(op===':'&&IRX){nul=true;op=t.charAt(++k)}
     if('-=?+'.indexOf(op)<0||!op)bad();
     var e=k+1,d=0;
     for(;e<t.length;e++){var c=t.charAt(e);if(c==='$'&&t.charAt(e+1)==='{'){d++;e++}else if(c==='}'){if(!d)break;d--}}
     if(e>=t.length)bad();
     var w=t.slice(k+1,e),v=v7Val(n);
+    if(nul&&v==='')v=undefined;
     if(op==='+')o+=v===undefined?'':v7Word(w);
     else if(v!==undefined)o+=v;
     else if(op==='-')o+=v7Word(w);
     else if(op==='='){if(!/^[A-Za-z_]/.test(n))bad();var x=v7Word(w);if(!svRO(n))ENV[n]=x;o+=x} /* a readonly name: failed() has said so, and the line stops */
-    else{var why=v7Word(w);throw {arith:n+': '+(why||'parameter not set'),quit:true,v7:true}} /* ? : failed(id, word or badparam) */
+    else{var why=v7Word(w);throw {arith:n+': '+(why||(IRX?'parameter null or not set':'parameter not set')),quit:true,v7:true}} /* ? : failed(id, word or badparam) */
     i=e+1;
   }
   return o;
@@ -2954,11 +2971,12 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
       if(two==='>&'&&!CSH&&/^[\d-](?=$|[\s|&<>])/.test(s.slice(i+2))){var to=s.charAt(i+2),one=fd===null||fd==='1';
         if(fd==='2'&&to==='1'){st.e2o=true;st.e2oFirst=st.out===null}else if(to==='2'&&one&&!st.e2o){st.glass=true;st.glassOld=false}else if(to==='-'&&one)st.closed=true;else if(to==='-'&&fd==='2')st.errClosed=true;
         i+=3;continue} /* 2>&1, 2>&-: errors are on the glass either way. >&2 sends the output there too */
-      if(two==='>&'){redir='>';if(CSH)st.both=true;i+=s.charAt(i+2)==='!'?3:2;continue} /* csh: >& file, errors and all */
+      if(two==='>&'){redir='>';if(CSH)st.both=true;if(IRX&&CSH&&s.charAt(i+2)==='!')st.force=true;i+=s.charAt(i+2)==='!'?3:2;continue} /* csh: >& file, errors and all */
       if(PROFILE.bash&&fd===null&&s.substr(i,3)==='<<<'){if(DASH)throw {syntax:'redirection'};redir='<<<';i+=3;continue} /* <<< word: the word and a newline are its input (dash: redirection unexpected) */
       redir=two==='>>'?'>>':ch;
       i+=redir.length;
       if(CSH&&redir==='>>'&&s.charAt(i)==='&'){st.both=true;i++}
+      if(IRX&&CSH&&ch==='>'&&s.charAt(i)==='!'){st.force=true;i++} /* csh's >! and >>!: whatever noclobber says */
       if(fd==='2'&&ch==='>')redir=redir==='>>'?'2>>':'2>'; /* errors go there */
       else if(fd!==null&&fd!=='1'&&ch==='>')redir=redir==='>>'?'n>>':'n>'; /* 0> or 3>: made, and nothing goes in it */
       else if(fd!==null&&fd!=='0'&&ch==='<')redir='n<'; /* 3<: opened, and not read */
@@ -2984,7 +3002,7 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
       if(hd!==null){w=(w||'')+hd;if(!redir){st.raw=st.raw.slice(0,-1)+hd;st.src+=m[0].slice(1)}i+=m[0].length;continue}
     }
     if(ch==='$'&&check&&PROFILE.bash&&s.charAt(i+1)==='{'&&(e=braceEnd(s,i))>0){add(s.slice(i,e+1));w=(w||'')+s.slice(i,e+1);i=e+1;continue} /* ${x: -2}, ${x:(-3)}: one word */
-    if(ch==='$'&&!check&&V7SH()&&s.charAt(i+1)==='{'&&!/^\$\{\w+\}/.test(s.slice(i))){ /* V7's ${name-word} and the like, read as its lexer reads the word */
+    if(ch==='$'&&!check&&BRACESH()&&s.charAt(i+1)==='{'&&!/^\$\{\w+\}/.test(s.slice(i))){ /* V7's ${name-word} and the like, read as its lexer reads the word */
       var e7=v7Brace(s,i);
       if(e7<0)throw {arith:'bad substitution',v7:true};
       var v7v=v7Vars(s.slice(i,e7+1));
@@ -3293,6 +3311,12 @@ function runPipeline(stages){
           return !!badf;
         });
         if(badf){typeLine(bashAt()+'cannot create '+badf[0]+': '+badf[1],'err');pipe=[];ok=false;return}
+      }
+      if(IRX&&CSH&&st.out!==null&&!st.force&&has(CSHV,'noclobber')){ /* csh's noclobber (sh.sem.c doio): > will not write over a file that is there
+                                                                      (but a device), and >> will not make one: chkclob()'s error(), Perror() */
+        var ex=find(st.out);
+        if(!st.app&&ex&&!ex.dev){typeLine(st.out+': File exists.','err');pipe=[];ok=false;return}
+        if(st.app&&!ex){typeLine(st.out+': No such file or directory','err');pipe=[];ok=false;return}
       }
       if(st.err!==null&&!writeFile(st.err,[],!!st.errApp)){oopsW('',st.err,st.err+': cannot create');pipe=[];ok=false;return}
       if(st.out!==null&&!writeFile(st.out,[],true)){if(CSH&&!PROFILE.perror)typeLine(st.out+': Permission denied','err');else oopsW('',st.out,st.out+': cannot create');pipe=[];ok=false;return}
@@ -5593,8 +5617,13 @@ function banner(){ /* terminal self-test from the machine's == banner == section
 function welcome(){
   if(V7M){V7.umask=2;V7.fresh()} /* a new login shell: login.c's umask(02), and none of the last one's */
   if(B43){V7.umask=18;V7.fresh();CSHV.history='40'} /* 4.3BSD: init's umask (022), and the guest's .cshrc's set history=40 */
+  if(IRX)V7.umask=18; /* IRIX: init's umask, 022 */
   say(PROFILE.welcome);
   if(PROFILE.mail.length&&!RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
+  if(IRX&&CSH)['.cshrc','.login'].forEach(function(f){ /* IRIX's csh, started by login as -csh: it sources ~/.cshrc, then (a login shell) ~/.login */
+    var n=find((ST.home==='/'?'':ST.home)+'/'+f);
+    if(n&&n.type==='f'&&!n.prot&&may(n,'r'))queue(function(){runScript(textOf(n),null,{name:f})});
+  });
   if(coarse)typeLine('(tap the screen for a keyboard.)','dim');
 }
 boot();

@@ -16,21 +16,23 @@
 P.command({names:['ls'],core:true,help:'list files',path:'/bin',
   man:function(pr){ /* V7's ls has no -R; 4.3BSD's and System V's (IRIX) have */
     var v7=!pr.perror&&!pr.csh;
-    return {what:'list contents of directory',syn:v7?'ls [ -ladsi ] [ name ... ]':'ls [ -ladsiFR ] [ name ... ]',desc:[
+    return {what:'list contents of directory',syn:v7?'ls [ -ladsi ] [ name ... ]':pr.sysv&&pr.csh?'ls [ -RadCxlogniFs ] [ name ... ]':'ls [ -ladsiFR ] [ name ... ]',desc:[
     'for each folder named, lists its contents; for each file, repeats its name. with no name, lists the working directory, in alphabetical order. the files named come first, then the folders, each in alphabetical order.',
     '',
-    '-l   long listing: mode, links, owner, size in bytes and the time of last change.',
+    pr.sysv&&pr.csh?'-l   long listing: mode, links, owner, group, size in bytes and the time of last change.':'-l   long listing: mode, links, owner, size in bytes and the time of last change.',
     '-d   for a folder, list the folder itself and not what is in it.',
     '-a   also list names beginning with a dot, which are otherwise hidden. this includes . and .., the folder itself and the one above it.',
     pr.perror?'-s   give the size of each file in kilobytes, before its name, and the total for each folder.':'-s   give the size of each file in 512-byte blocks, before its name, and the total for each folder.',
     '-i   for each file, print the i-number in the first column of the report.'].concat(v7?[]:[
     '-F   mark folders with a trailing / and executable files with a trailing *.',
-    '-R   recursively list the folders found, each after a blank line and its name, then the folders in it, before the next.'])}},
+    '-R   recursively list the folders found, each after a blank line and its name, then the folders in it, before the next.'].concat(pr.sysv&&pr.csh?[
+    '-C   list in columns, reading down; -x in columns, reading across. without them, one name a line.',
+    '-o   and -g: the long listing without the group, or without the owner. -n gives their numbers instead of their names.']:[]))}},
   run:function(a){
     /* the ls of V7, 4.3BSD or IRIX (System V's). V7's skips a letter it does not know, -F and -R among them, and takes only its first word
        as options: any after it are names (ls -l -a: "-a not found") */
     var bsd=P.profile.perror,v7=!bsd&&!P.profile.csh,sys5=!bsd&&!v7,first=v7&&a.length&&a[0].charAt(0)==='-'?a[0]:'';
-    var fl=v7?first:a.filter(function(x){return x.charAt(0)==='-'}).join(''),long=/l/.test(fl),all=/a/.test(fl),self=/d/.test(fl),typed=!v7&&/F/.test(fl),blocks=/s/.test(fl),inodes=/i/.test(fl),
+    var fl=v7?first:a.filter(function(x){return x.charAt(0)==='-'}).join(''),long=/l/.test(fl)||P.profile.irix&&/[nog]/.test(fl),all=/a/.test(fl),self=/d/.test(fl),typed=!v7&&/F/.test(fl),blocks=/s/.test(fl),inodes=/i/.test(fl),
         rec=!v7&&/R/.test(fl),want=v7?a.slice(first?1:0):a.filter(function(x){return x.charAt(0)!=='-'}),L=[],dirs=[];
     /* V7's own: -r reverses the order, -t sorts newest first (-u and -c by the same time here), -g shows the group for the owner, and -f
        lists each folder's names in the order the folder holds them, with -a and without -l, -t, -s and -r */
@@ -43,6 +45,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
         if(!GN.has(n.owner)){var pb=P.colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],gb=pb?pb[3]:'0',hb=P.colonRows('/etc/group').filter(function(r){return r[2]===gb})[0];GN.set(n.owner,hb?hb[0]:gb)}
         return P.longRow(name,n,GN.get(n.owner));
       }
+      if(P.profile.irix){var go=/g/.test(fl),oo=/o/.test(fl);return P.longRow(name,n,{own:oo||!go,grp:go||!oo,num:/n/.test(fl)})} /* SVR3.1's ls.c: -o and -g leave out the other, -n gives numbers */
       if(!grp)return P.longRow(name,n);
       if(!GN.has(n.owner)){var pw=P.colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],gid=pw?pw[3]:'0',g=P.colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];GN.set(n.owner,g?g[0]:gid)}
       return P.longRow(name,Object.assign({},n,{owner:GN.get(n.owner)}));
@@ -63,6 +66,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
                                      taking the first place; column() pads each to the next multiple of colwidth, or ends the line once two more would not fit */
       var E=tot?[tot].concat(names):names;
       if(P.piped()||!E.length)return E;
+      if(P.profile.irix&&!/[Cx]/.test(fl))return E; /* IRIX's ls is SVR3's: one name a line, terminal or not, unless -C (or -x) asks for columns */
       var e=P.env.COLUMNS,nc=e!=null?parseInt(e,10)||0:P.columns();
       if(nc<20||nc>160)nc=80;
       var cw=2+(typed?1:0)+(inodes?6:0)+(blocks?5:0)+raw.reduce(function(m,x){return Math.max(m,x.length)},0),ncols=cw>nc?1:Math.floor(nc/cw);
@@ -70,7 +74,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
       var nrows=Math.floor((E.length-1)/ncols)+1,R=[],l='';
       for(var r=0;r<nrows;r++){
         for(var c=0;c<ncols;c++){
-          var k=nrows*c+r;if(k>=E.length)continue;
+          var k=P.profile.irix&&/x/.test(fl)?r*ncols+c:nrows*c+r;if(k>=E.length)continue; /* -x: across the rows instead */
           if(l){if((Math.floor(l.length/cw)+2)*cw>nc){R.push(l);l=''}else do l+=' ';while(l.length%cw)}
           l+=E[k];
         }
@@ -152,7 +156,7 @@ P.command({names:['cat'],core:true,help:'print a file',path:'/bin',
     if(!a.length){P.input([],function(L){P.say(L)});return} /* its pipe, or the keyboard until ^D */
     a.forEach(function(x){
       var n=P.unread(P.find(x));
-      if(!n||n.prot||n.type==='d')P.oops('',x,n,"cat: can't open "+x);
+      if(!n||n.prot||n.type==='d')P.oops('',x,n,P.profile.irix?'cat: cannot open '+x:"cat: can't open "+x); /* SVR3.1's cat.c: cannot open */
       else if(n.bin)P.typeLine('^G^A^@^@^D^P^@^@^@^@^@^@^A^@'+n.name+'^@^H^@^@','dim');
       else if(n.body)P.say(P.body(n));
     });

@@ -104,10 +104,11 @@ P.command({names:['uptime'],path:'/bin',
   man:{what:'show how long the system has been up',syn:'uptime',desc:[
     'prints the time, how long the machine has been running, how many users are logged in, and the load average over the last 1, 5 and 15 minutes.']},
   run:function(){ /* up since the machine was installed (or three days, early in the year) */
-    var now=P.now(),SD=P.systemDate,boot=now-SD>864e5?SD:new Date(now-(3*864e5+4*36e5+12*6e4)),
+    var now=P.now(),SD=P.systemDate,boot=P.bootAt||(now-SD>864e5?SD:new Date(now-(3*864e5+4*36e5+12*6e4))), /* bootAt: a machine that has just booted, as its boot showed */
         m=Math.floor((now-boot)/6e4),d=Math.floor(m/1440),hr=now.getHours();
     function la(){return (Math.random()*.06).toFixed(2)}
     if(P.profile.bsd43){P.typeLine(P.bsdUp(now,boot,[la(),la(),la()]));return}
+    if(P.profile.irix){P.typeLine(P.bsdUp(now,boot,['0.08','0.03','0.01']));return} /* IRIX's /usr/bsd/uptime is 4.3BSD's w -u, with w's load in the same minute */
     var ws=P.profile.perror?'  ':' ';
     P.typeLine((P.profile.perror?' ':'')+(hr%12||12)+':'+P.p2(now.getMinutes())+(hr<12?'am':'pm')+ws+'up '+(d?d+' day'+(d>1?'s':'')+', ':'')+
       Math.floor(m%1440/60)+':'+P.p2(m%60)+','+ws+'2 users,'+ws+'load average: '+la()+', '+la()+', '+la());
@@ -263,6 +264,22 @@ P.command({names:['su'],path:'/bin',
       }
       a=['root'];
     }
+    if(P.profile.irix){ /* SVR3's su.c: su [-] [name]; a name /etc/passwd lacks is "su: Unknown id", status 1; no password asked when the entry has
+                           none or root runs it; a wrong one is "su: Sorry", status 2 */
+      var B=a[0]==='-'?a.slice(1):a,nm=B[0]||'root',e=P.passwd(nm);
+      if(!e){P.typeLine('su: Unknown id: '+nm,'err');P.status(1);return}
+      if(+e[2]!==0){ /* anyone else: their password, which is never known here (none: a shell as them, the same as this one) */
+        if(P.isRoot()||!e[1])return;
+        P.ask('Password:',function(){P.pause(900);P.typeLine('su: Sorry','err');P.status(2)},false,true);
+        return;
+      }
+      if(P.isRoot())return;
+      P.ask('Password:',function(line){
+        if(word&&line!=null&&line!==P.INT&&line===word&&e[1]!=='*'){P.su(shellOf(nm));return} /* a * field (sysadm's) matches no password */
+        P.pause(900);P.typeLine('su: Sorry','err');P.status(2);
+      },false,true);
+      return;
+    }
     if(a[0]&&a[0]!=='root'&&a[0]!==P.st.owner&&a[0]!==P.st.user){P.typeLine('Unknown id: '+a[0]);return}
     if(P.st.user==='root')return;
     P.ask('Password:',function(line){
@@ -304,6 +321,7 @@ P.command({names:['rm'],path:'/bin',
     if(a[k]==='-')k++;
     if(bsd&&/[^fiRr]/.test(o)){P.typeLine('usage: rm [-rif] file ...','err');return}
     var f=a.slice(k),rec=/[rR]/.test(o),ask=/i/.test(o),quiet=/f/.test(o)||bsd&&!!P.stdin(),denied=false;
+    if(P.profile.irix&&!a.length){P.typeLine('usage: rm [-fir] file ...','err');P.status(2);return} /* SVR3's rm.c: argc <= 1 */
     if(!f.length){if(P.profile.perror&&!quiet)P.typeLine('usage: rm [-rif] file ...','err');return}
     function lockedIn(n,path,seen,up){ /* the first locked thing at or under n, by name. A link's lock is its target's, not this name's */
       if(n.prot&&n.parent===up&&n.name===path.split('/').pop())return path;
@@ -315,7 +333,7 @@ P.command({names:['rm'],path:'/bin',
     }
     function one(x){
       var n=P.find(x,true,false,true),at=n&&P.pathOf(n);
-      if(!n){if(!quiet)P.typeLine('rm: '+x+' nonexistent','err');return}
+      if(!n){if(!quiet)P.typeLine('rm: '+x+(P.profile.irix?' non-existent':' nonexistent'),'err');return} /* SVR3's rm.c: "rm: %s non-existent" */
       if(n.type==='d'&&!rec){if(!quiet)P.typeLine('rm: '+x+' directory','err');return}
       var abs=P.norm(x),up=P.find(P.dirOf(abs),true),locked=lockedIn(n,abs,[],up);
       if(n===P.root||locked||!P.canWrite(abs)||P.inUse(at)){

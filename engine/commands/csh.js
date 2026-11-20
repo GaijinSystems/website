@@ -27,7 +27,7 @@ P.command({names:['finger'],path:'/usr/ucb',enabled:on,
     var S=P.st;
     if(!a.length){
       P.say(['Login       Name              TTY Idle    When            Office'].concat([
-        [S.owner,'the operator','co','1:02',P.short(P.fileDate)],[S.user,'visitor','02','',P.short(S.login)]
+        [S.owner,'the operator','co',P.consoleOn?idle():'1:02',P.short(P.consoleOn||P.fileDate)],[S.user,'visitor',P.profile.irix?'d2':'02','',P.short(S.login)] /* the terminal's name less its tty: IRIX's serial port 2 is ttyd2 */
       ].map(function(r){return r[0].padEnd(12)+r[1].padEnd(18)+r[2].padEnd(4)+r[3].padEnd(8)+r[4]})));
       return;
     }
@@ -36,9 +36,10 @@ P.command({names:['finger'],path:'/usr/ucb',enabled:on,
       var known=x===S.owner||x===S.user||x==='root';
       if(!known){P.typeLine('finger: '+x+': no such user.');return}
       P.say(['Login name: '+x.padEnd(24)+'In real life: '+(x==='root'?'Charlie Root':x===S.user?'visitor':'the operator'),
-        'Directory: '+(x==='root'?'/':P.profile.homes+'/'+x).padEnd(25)+'Shell: /bin/csh',x===S.user?'On since '+P.short(S.login)+' on tty02':'Last login '+P.short(P.fileDate),'No Plan.']);
+        'Directory: '+(x==='root'?'/':P.profile.homes+'/'+x).padEnd(25)+'Shell: /bin/csh',x===S.user?'On since '+P.short(S.login)+' on '+(P.profile.irix?'ttyd2':'tty02'):x===S.owner&&P.consoleOn?'On since '+P.short(P.consoleOn)+' on console':'Last login '+P.short(P.fileDate),'No Plan.']);
     });
   }});
+function idle(){var m=Math.max(0,Math.floor((P.now()-P.consoleOn)/6e4));return m>=60?Math.floor(m/60)+':'+P.p2(m%60):m?String(m):''} /* the owner at the console since consoleOn, not touching it */
 function bsdFinger(a){ /* 4.3BSD's finger.c, the long form (personprint): each name a login name or a word of someone's real name (the gecos
                          field, & standing for the login name capitalised); logged in (utmp: the operator on the console, you on tty02) is On since,
                          with (messages off) when the terminal's group may not write to it; else lastlog's last login, or Never logged in. Then the
@@ -85,10 +86,10 @@ P.command({names:['w'],path:'/usr/ucb',enabled:on,
         S.user.slice(0,8).padEnd(8)+' '+'tty02   '+P.bsdAt(S.login,now)+T(0,' ')+T(1,' ')+T(1,' ')+' w']);
       return;
     }
-    P.say(['  '+P.short(P.now()).slice(7)+'  up '+Math.floor(up/1440)+' days, '+Math.floor(up%1440/60)+':'+P.p2(up%60)+',  2 users,  load average: 0.08, 0.03, 0.01',
+    P.say([P.bootAt?P.bsdUp(P.now(),P.bootAt,['0.08','0.03','0.01']):'  '+P.short(P.now()).slice(7)+'  up '+Math.floor(up/1440)+' days, '+Math.floor(up%1440/60)+':'+P.p2(up%60)+',  2 users,  load average: 0.08, 0.03, 0.01',
       'User     tty       login@  idle   JCPU   PCPU  what',
-      S.owner.padEnd(9)+'console  '+P.short(P.fileDate).slice(7)+'   1:02     12      3  -csh',
-      S.user.padEnd(9)+'tty02    '+P.short(S.login).slice(7)+'             1      1  w']);
+      S.owner.padEnd(9)+'console  '+P.short(P.consoleOn||P.fileDate).slice(7)+(P.consoleOn?idle().padStart(7):'   1:02')+'     12      3  -csh',
+      S.user.padEnd(9)+(P.profile.irix?'ttyd2    ':'tty02    ')+P.short(S.login).slice(7)+'             1      1  w']);
   }});
 /* the shell's own variables, and the rest of what it does for itself */
 function builtin(names,run){P.command({names:names,noHelpFlag:true,enabled:on,run:run})}
@@ -134,12 +135,13 @@ builtin(['set'],function(){
       t=t.slice(m[0].length);
     }
   }catch(e){said(e);return}
+  if(P.profile.irix&&P.has(P.shvars,'path'))P.env.PATH=(listOf('path')||P.shvars.path.split(/\s+/).filter(Boolean)).join(':'); /* csh's exportpath(): set path changes PATH */
   P.status(0);
   if(t)bferr('set: Syntax error.');
 });
 builtin(['unset'],function(a){if(!a.length){bferr('unset: Too few arguments.');return}a.forEach(function(k){delete P.shvars[k];delete P.shwords[k]})});
 builtin(['setenv'],function(a){
-  if(!a.length){if(P.profile.bsd43&&P.cmds.printenv)P.cmds.printenv([]);else P.say(Object.keys(P.env).map(function(k){return k+'='+P.env[k]}));return} /* 4.3BSD: the environment in its order, as printenv */
+  if(!a.length){if((P.profile.bsd43||P.profile.irix)&&P.cmds.printenv)P.cmds.printenv([]);else P.say(Object.keys(P.env).map(function(k){return k+'='+P.env[k]}));return} /* 4.3BSD and IRIX: the environment in its order, as printenv */
   P.env[a[0]]=a.slice(1).join(' ');
 });
 builtin(['unsetenv'],function(a){if(!a.length){bferr('unsetenv: Too few arguments.');return}delete P.env[a[0]]});
@@ -375,20 +377,28 @@ b43(['popd','rd'],function(a){
 });
 b43(['chdir'],function(a,raw,words){P.exec(['cd'].concat(words.slice(1).map(P.shQuote)).join(' '))});
 function since(ms){var s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60);s%=60;return h?h+':'+P.p2(m)+':'+P.p2(s):m+':'+P.p2(s)} /* psecs */
-b43(['time'],function(a,raw,words){ /* dotime: with no command, the shell's own times since it started; with one, the command, then its own.
-                                         From sh, /bin/time (bin/time.c): the command, then real, user and sys, %9d.%01d each */
+function svTime(s){ /* SVR3's time.c printt(): hours:mm:ss.t, the leading places blank (but the 0.0 of a second) */
+  var t=Math.floor(s*10),d=[t%10,Math.floor(t/10)%10,Math.floor(t/100)%6,Math.floor(t/600)%10,Math.floor(t/6000)%6,Math.floor(t/36000)%10,Math.floor(t/360000)%10,Math.floor(t/3600000)%10],
+      pad='00      ',sep=['','.','',':','',':','',''],nsep=['','.','',' ','',' ','',''],o='',nz=false;
+  for(var i=7;i>=0;i--){o+=d[i]?String(d[i]):nz?'0':pad.charAt(i);nz=nz||d[i]>0;o+=nz?sep[i]:nsep[i]}
+  return o;
+}
+P.command({names:['time'],noHelpFlag:true,enabled:function(p){return p.bsd43||p.irix},run:function(a,raw,words){ /* dotime: with no command, the shell's own times since it started; with one, the command, then its own.
+                                         From sh, /bin/time (bin/time.c): the command, then real, user and sys, %9d.%01d each; IRIX's (SVR3's time.c): a blank line, then each on its own */
   var w=words.slice(1);
   if(P.bourne.sh()){
     if(!w.length)return;
     var s0=Date.now();P.exec(w.map(P.shQuote).join(' '));
-    P.queue(function(){var r=(Date.now()-s0)/1000;P.typeLine(String(Math.floor(r)).padStart(9)+'.'+Math.floor(r*10%10)+' real '+'        0.0 user '+'        0.0 sys  ','err')});
+    P.queue(function(){var r=(Date.now()-s0)/1000;
+      if(P.profile.irix){P.say([['','err'],['real'+svTime(r),'err'],['user'+svTime(0),'err'],['sys '+svTime(0),'err']]);return}
+      P.typeLine(String(Math.floor(r)).padStart(9)+'.'+Math.floor(r*10%10)+' real '+'        0.0 user '+'        0.0 sys  ','err')});
     return;
   }
   if(!w.length){P.typeLine('0.0u 0.0s '+since(P.now()-P.st.login)+' 20% 35+48k 15+5io 56pf+0w');return}
   var t0=Date.now();
   P.exec(w.map(P.shQuote).join(' '));
   P.queue(function(){P.typeLine('0.0u 0.0s '+since(Date.now()-t0)+' 0% 0+0k 0+0io 8pf+0w')});
-});
+}});
 b43(['hashstat'],function(){var n=Math.max(0,P.hist().length-1);P.typeLine(n+' hits, '+n+' misses, '+(n?50:0)+'%')}); /* about one of each for every command typed so far */
 b43(['glob'],function(a,raw,words){P.typeLine(words.slice(1).join(' '),null,null,{open:true})}); /* echo's words, ended by no newline */
 b43(['eval'],function(a,raw,words){P.exec(words.slice(1).join(' '))});
@@ -440,7 +450,7 @@ function place(x){
   var d=P.has(P.paths,x)&&P.paths[x];
   return d?d+'/'+x:(P.env.PATH||'').split(':').map(function(o){return (o||'.')+'/'+x}).filter(function(f){var n=P.find(f);return n&&n.type!=='d'&&n.bin})[0];
 }
-P.command({names:['which'],path:'/usr/ucb',noHelpFlag:true,enabled:perror,
+P.command({names:['which'],path:'/usr/ucb',noHelpFlag:true,enabled:function(p){return perror(p)||p.irix}, /* IRIX has it too, in /usr/bsd */
   man:{what:'locate a program file including aliases and paths (csh only)',syn:'which [ name ] ...',desc:['takes a list of names and looks for the files which would be executed had these names been given as commands. each argument is expanded if it is aliased, and searched for along the user\'s path.']},run:function(a){
   a.forEach(function(x){
     var al=P.aliases.filter(function(y){return y.from.join(' ')===x})[0],f=al?null:place(x);
@@ -474,6 +484,6 @@ P.command({names:['last'],path:'/usr/ucb',noHelpFlag:true,enabled:perror,
     P.say(R.slice(0,max).map(function(r){return r[0].padEnd(10)+r[1].padEnd(26)+when(r[2])+'   still logged in'}).concat(['','wtmp begins '+when(P.systemDate)+' ']));
     return;
   }
-  P.say([S.user.padEnd(10)+'tty02'.padEnd(26)+when(S.login)+'   still logged in',S.owner.slice(0,8).padEnd(10)+'console'.padEnd(26)+when(P.fileDate)+'   still logged in','','wtmp begins '+when(P.systemDate)]);
+  P.say([S.user.padEnd(10)+(P.profile.irix?'ttyd2':'tty02').padEnd(26)+when(S.login)+'   still logged in',S.owner.slice(0,8).padEnd(10)+'console'.padEnd(26)+when(P.consoleOn||P.fileDate)+'   still logged in','','wtmp begins '+when(P.systemDate)]);
 }});
 })(window.Phosphor);

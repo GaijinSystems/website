@@ -24,8 +24,47 @@ cmd('touch','make a file, or update its time','touch file ...','makes each file 
     if(!P.writeFile(x,[],true))P.oopsW('touch',x,'touch: cannot touch '+x);
   });
 });
+function sysvMkdir(a){ /* SVR3's mkdir.c: mkdir [-m mode] [-p] dirname ...; access(parent, 02) first, said with the name in quotes and
+                          sys_errlist[]'s words, then mkdir(2): "Failed to make directory" (two blanks after mkdir:). -p makes the folders above too */
+  var w=[],m=null,p=false,bad=false,k;
+  for(k=0;k<a.length&&a[k].charAt(0)==='-'&&a[k]!=='-';k++){
+    if(a[k]==='--'){k++;break}
+    for(var j=1;j<a[k].length;j++){var c=a[k].charAt(j);
+      if(c==='p')p=true;
+      else if(c==='m'){m=a[k].slice(j+1)||a[++k];if(m===undefined)bad=true;break}
+      else bad=true}
+  }
+  w=a.slice(k);
+  if(!a.length||bad){P.typeLine('mkdir: usage: mkdir [-m mode] [-p] dirname ...','err');P.status(2);return}
+  if(m!==null&&!/^[0-7]*$/.test(m)){P.typeLine('Invalid mode.','err');P.status(2);return}
+  var mode=m!==null?parseInt(m||'0',8)&511:null,failed=false;
+  function modeStr(){if(mode===null)return P.newMode('d');var r='rwxrwxrwx',o='d';for(var i=0;i<9;i++)o+=mode&(256>>i)?r.charAt(i):'-';return o}
+  function make(abs){P.put(abs,'d',{owner:P.st.user,date:P.now(),mode:modeStr()})}
+  w.forEach(function(d){
+    d=d.replace(/(.)\/+$/,'$1');
+    var abs=P.norm(d),up=P.dirOf(abs),u=P.find(up,true);
+    function say(why){P.typeLine('mkdir: "'+d+'": '+why,'err');failed=true}
+    if(p){ /* mkdirp(): each folder on the way that is not there yet */
+      var s=abs.split('/').filter(Boolean),at='';
+      for(var i=0;i<s.length;i++){
+        at+='/'+s[i];var n=P.find(at,true);
+        if(n){if(n.type!=='d'){say('Not a directory');return}continue}
+        var pu=P.find(P.dirOf(at),true);if(!pu||!P.mayPut(pu)||!P.may(pu,'w')){say('Permission denied');return}
+        make(at);
+      }
+      return;
+    }
+    if(!u){say(P.why(up));return}
+    if(u.type!=='d'){say('Not a directory');return}
+    if(!P.mayPut(u)||!P.may(u,'w')){say('Permission denied');return}
+    if(P.find(abs,true,false,true)){P.typeLine('mkdir:  Failed to make directory "'+d+'"; File exists','err');failed=true;return}
+    make(abs);
+  });
+  if(failed)P.status(2);
+}
 cmd('mkdir','make a folder','mkdir dir ...','makes each folder named.',function(a){
   var F=operands(a);
+  if(P.profile.irix){sysvMkdir(a);return}
   if(!F.length){P.typeLine(P.profile.perror?'usage: mkdir directory ...':'mkdir: arg count','err');return}
   if(P.profile.v7){ /* V7's mkdir.c: access(parent/., 02) first ("cannot access"), then mknod ("cannot make directory"), 0777 less the umask */
     a.forEach(function(x){
@@ -172,7 +211,8 @@ function gnuMv(a){
 }
 cmd('cp','copy a file','cp file1 file2','copies file1 to file2, or into file2 if it is a folder.',function(a){
   if(P.profile.bash){gnuCp(a);return}
-  if(a.length<2){P.typeLine(P.profile.perror?'Usage: cp [-ip] f1 f2; or: cp [-irp] f1 ... fn d2':'Usage: cp: f1 f2; or cp f1 ... fn d2');return}
+  if(a.length<2){if(P.profile.irix){P.say([['Usage: cp f1 f2','err'],['       cp f1 ... fn d1','err']]);P.status(2);return} /* SVR3.1's mv.c usage(), which cp shares */
+    P.typeLine(P.profile.perror?'Usage: cp [-ip] f1 f2; or: cp [-irp] f1 ... fn d2':'Usage: cp: f1 f2; or cp f1 ... fn d2');return}
   var n=P.unread(P.find(a[0])); /* a file its mode does not let you read: as a locked one */
   if(!n||n.type==='d'||n.prot){P.oops('cp',a[0],n,'cp: cannot open '+a[0]);return}
   var to=target(a[1],a[0]);
@@ -183,7 +223,8 @@ cmd('cp','copy a file','cp file1 file2','copies file1 to file2, or into file2 if
 });
 cmd('mv','move or rename a file','mv file1 file2','renames file1 to file2, or moves it into file2 if that is a folder.',function(a){
   if(P.profile.bash){gnuMv(a);return}
-  if(a.length<2){P.typeLine(P.profile.perror?"usage: mv [-if] f1 f2 or mv [-if] f1 ... fn d1 (`fn' is a file or directory)":'usage: mv f1 f2; or mv d1 d2; or mv f1 ... fn d1');return}
+  if(a.length<2){if(P.profile.irix){P.say([['Usage: mv [-f] f1 f2','err'],['       mv [-f] f1 ... fn d1','err'],['       mv [-f] d1 d2','err']]);P.status(2);return} /* SVR3.1's mv.c usage() */
+    P.typeLine(P.profile.perror?"usage: mv [-if] f1 f2 or mv [-if] f1 ... fn d1 (`fn' is a file or directory)":'usage: mv f1 f2; or mv d1 d2; or mv f1 ... fn d1');return}
   var n=P.find(a[0],true,false,true),from=P.norm(a[0]),to=target(a[1],a[0]),there=P.find(to,true,false,true); /* a symbolic link moves as itself */
   if((P.profile.v7||P.profile.bsd43)&&n&&!n.prot&&(n.type!=='d'||P.profile.bsd43)&&there===n){P.typeLine('mv: '+a[0]+' and '+named(to,a)+' are identical','err');return} /* V7's mv.c: the same device and i-number */
   if(n&&!n.prot&&there&&there!==n&&P.unwritable(there)&&P.stdin()===null){ /* a file there it may not write, and the keyboard
@@ -216,7 +257,7 @@ cmd('chmod','change who may do what to a file','chmod mode file ...',['mode is a
   while(W.length>1&&/^-[Rf]+$/.test(W[0])){rec=rec||/R/.test(W[0]);quiet=quiet||/f/.test(W[0]);W.shift()}
   if(W.length<2){
     if(gnu)P.tryHelp('chmod',W.length?"missing operand after '"+W[0]+"'":'missing operand');
-    else P.typeLine(bsd?'Usage: chmod [-Rf] [ugoa][+-=][rwxXstugo] file ...':'Usage: chmod [ugoa][+-=][rwxstugo] file ...');
+    else P.typeLine(bsd?'Usage: chmod [-Rf] [ugoa][+-=][rwxXstugo] file ...':P.profile.irix?'Usage: chmod [ugoa][+-=][rwxlstugo] file ...':'Usage: chmod [ugoa][+-=][rwxstugo] file ...'); /* SVR3's chmod.c has l, the mandatory lock */
     return;
   }
   var spec=W[0];
@@ -449,6 +490,7 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
   var gnu=P.profile.bash,only=gnu&&/o/.test(fl); /* -o: just what matched */
   if(!rest.length){ /* no pattern: GNU's two lines and status 2 */
     if(gnu){P.typeLine('Usage: grep [OPTION]... PATTERNS [FILE]...','err');P.typeLine("Try 'grep --help' for more information.",'err');P.queue(function(){P.status(2)})}
+    else if(P.profile.irix){P.typeLine('Usage: grep -blcnsvi pattern file . . .','err');P.status(2)} /* SVR3's grep.c */
     else P.typeLine('usage: '+P.man.grep.syn);
     return;
   }
@@ -923,7 +965,7 @@ cmd('make','maintain program groups','make [ name ... ]','brings each name up to
 });
 cmd('true','succeed','true','does nothing, successfully.',function(){P.status(0)});
 cmd('false','fail','false','does nothing, unsuccessfully.',function(){P.status(1)});
-cmd('tty','print the name of this terminal','tty','prints the name of this terminal.',function(){P.typeLine(P.profile.csh?'/dev/tty02':'/dev/tty0')});
+cmd('tty','print the name of this terminal','tty','prints the name of this terminal.',function(){P.typeLine(P.profile.irix?'/dev/ttyd2':P.profile.csh?'/dev/tty02':'/dev/tty0')}); /* IRIX: the serial ports are ttyd1 to ttyd4 */
 cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
   var D=['with a speed in baud, such as 300, 1200 or 9600, runs the line at that speed: ten bits a character, and you can read along. stty 0 goes back to normal. with no speed, reports it.'];
   if(!pr.teletype)return [null,D];
@@ -973,6 +1015,11 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
       ['-tilde -flusho -mdmbuf -litout -pass8 -nohang ','err'],['-pendin -decctlq -noflsh ','err']].concat(TB.map(function(l){return [l,'err']})));
     return;
   }
+  if(P.profile.irix&&!a.length){ /* SVR3's stty.c prmodes(): the speed and the control modes, the characters that differ from termio.h's (DEL, ^\, #, @, ^D),
+                                     then the input, output and local modes worth telling: getty's SANE and TAB3 (gettydefs), with ^C, ^H and ^U as this terminal has them */
+    P.say(['speed '+(P.baud()||9600)+' baud; -parity hupcl ','intr = ^C; erase = ^H; kill = ^U; ','brkint -inpck icrnl -ixany onlcr tab3 ','echo -echoe echok ']);
+    return;
+  }
   if(!a.length){
     if(P.profile.perror){P.typeLine('new tty, speed '+(P.baud()||9600)+' baud; -tabs ff1 crt');return}
     P.typeLine('speed '+(P.baud()||9600)+' baud');
@@ -1014,9 +1061,10 @@ function v7stty(a){
     else P.typeLine('unknown mode: '+w,'err');
   }
 }
+/* file: IRIX's programs are MIPS big-endian COFF (magic 0x160, as its /etc/magic names it) */
 cmd('file','guess what a file is','file file ...','says what sort of thing each file seems to be.',function(a){
   a.forEach(function(x){
-    var n=P.unread(P.find(x)),k=!n?'cannot stat':n.type==='d'?'directory':n.dev?'character special ('+n.dev[0]+'/'+n.dev[1]+')':n.prot?'cannot open':n.bin?(P.profile.perror?'demand paged pure executable':'pure executable'):/\.c$/.test(n.name)?'c program text':'ascii text';
+    var n=P.unread(P.find(x)),k=!n?'cannot stat':n.type==='d'?'directory':n.dev?(n.type==='b'?'block':'character')+' special ('+n.dev[0]+'/'+n.dev[1]+')':n.prot?'cannot open':n.bin?(P.profile.perror?'demand paged pure executable':P.profile.irix?'mipseb demand paged executable':'pure executable'):/\.c$/.test(n.name)?'c program text':'ascii text';
     P.typeLine(x+':\t'+k);
   });
 });
@@ -1071,6 +1119,20 @@ v7b(['umask'],function(a){
   if(!/^[0-7]+$/.test(a[0])||parseInt(a[0],8)>511){P.failed('umask: Improper mask.');return}
   V.umask=parseInt(a[0],8);
 });
+P.command({names:['umask'],noHelpFlag:true,enabled:function(p){return p.irix},run:function(a){ /* IRIX: a builtin of both its shells, System V sh's (SVR3's xec.c,
+    as V7's: 0 and three octal digits) and csh's (doumask: %o) */
+  if(!P.bourne.sh()){
+    if(!a.length){P.typeLine(P.umask().toString(8));return}
+    if(a.length>1){P.failed('umask: Too many arguments.');return}
+    if(!/^[0-7]+$/.test(a[0])||parseInt(a[0],8)>511){P.failed('umask: Improper mask.');return}
+    P.umask(parseInt(a[0],8));return;
+  }
+  var u=P.umask();
+  if(!a.length){P.typeLine('0'+[6,3,0].map(function(j){return (u>>j)&7}).join(''));return}
+  var i=0,m=/^[0-7]*/.exec(a[0])[0];
+  for(var k=0;k<m.length;k++)i=(i<<3)+ +m.charAt(k);
+  P.umask(i&511);
+}});
 v7b(['trap'],function(a,raw,words){
   var V=P.v7,w=words.slice(1);
   if(!w.length){V.trap.forEach(function(t,i){if(t!==undefined)P.typeLine(i+': '+t)});return} /* the traps set, by number */
@@ -1333,6 +1395,12 @@ function showEnv(){
     var E=P.env,F=['SHELL','TERM','USER','PATH'];
     P.say(['HOME='+P.st.home].concat(F.filter(function(k){return k==='USER'||P.has(E,k)}).map(function(k){return k+'='+(k==='USER'&&!P.has(E,k)?P.st.user:E[k])}),
       Object.keys(E).filter(function(k){return F.indexOf(k)<0&&k!=='HOME'}).map(function(k){return k+'='+E[k]})));
+    return;
+  }
+  if(P.profile.irix){ /* SVR3's login.c: HOME, PATH, LOGNAME, SHELL, MAIL and TZ, in that order; then what was added after, in its order */
+    var V=P.env,G=['PATH','SHELL','MAIL','TZ'];
+    P.say(['HOME='+P.st.home].concat(P.has(V,'PATH')?['PATH='+V.PATH]:[],['LOGNAME='+P.st.user],G.slice(1).filter(function(k){return P.has(V,k)}).map(function(k){return k+'='+V[k]}),
+      Object.keys(V).filter(function(k){return G.indexOf(k)<0&&k!=='HOME'&&k!=='LOGNAME'}).map(function(k){return k+'='+V[k]})));
     return;
   }
   P.say(['HOME='+P.st.home,'LOGNAME='+P.st.user].concat(P.envRows()));
