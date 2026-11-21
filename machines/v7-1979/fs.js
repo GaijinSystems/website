@@ -29,6 +29,12 @@ Phosphor.setup(function(P){
   sys('/dev/console','c',{mode:'crw--w--w-',dev:[0,0]});
   sys('/dev/tty0','c',{mode:'crw--w--w-',dev:[1,0]});
   sys('/dev/null','c',{mode:'crw-rw-rw-',dev:[8,2]});
+  /* the disk, as df and /etc/rc name it: rp0 the root file system, rp3 /usr; r the raw ones. Only root may write them. disk: what a write
+     onto it wrecks (wreck.js), blocks: its size */
+  sys('/dev/rp0','b',{mode:'brw-------',dev:[6,0],disk:'root',blocks:21866});
+  sys('/dev/rrp0','c',{mode:'crw-------',dev:[14,0],disk:'root',blocks:21866});
+  sys('/dev/rp3','b',{mode:'brw-------',dev:[6,3]});
+  sys('/dev/rrp3','c',{mode:'crw-------',dev:[14,3]});
   sys('/dev/mem','c',{mode:'cr--r-----',dev:[8,0],prot:true});
   sys('/dev/kmem','c',{mode:'cr--r-----',dev:[8,1],prot:true});
   sys('/etc/motd','f',{body:P.profile.welcome});
@@ -89,6 +95,7 @@ Phosphor.setup(function(P){
   });
   sys('/tmp','d',{mode:'drwxrwxrwx'});
   sys('/unix','f',{bin:true,size:51862});
+  sys('/boot','f',{owner:'bin',bin:true,size:8986,mode:'-r-xr-xr-x'}); /* the standalone boot program, which block 0's bootstrap loads */
   sys('/usr','d');
   if(OWNER!==ST.user)sys('/usr/'+OWNER,'d',{owner:OWNER,date:P.fileDate,prot:true}); /* the owner's own folder: locked */
 });
