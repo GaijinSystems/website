@@ -95,6 +95,7 @@ P.command({names:['w'],path:'/usr/ucb',enabled:on,
 function builtin(names,run){P.command({names:names,noHelpFlag:true,enabled:on,run:run})}
 function value(x){ /* a word as written, in pieces: 'as is', "with $variables", or bare, where \ keeps the next character */
   return x.trim().replace(/'([^']*)'|"([^"]*)"|\\(.)|([^'"\\]+|.)/g,function(m,sq,dq,bs,bare){
+    if(sq!==undefined)sq=sq.replace(/\\!/g,'!');if(dq!==undefined)dq=dq.replace(/\\!/g,'!'); /* a backslash before ! goes, in either quotes (sh.lex.c) */
     return sq!==undefined?P.unguard(sq):dq!==undefined?P.vars(dq):bs!==undefined?P.unguard(bs):P.vars(bare);
   });
 }
@@ -215,6 +216,16 @@ function cexp(W,k,brace,ig0){ /* 4.3BSD csh's exp() over words W from k: {n, k a
     }
     if(op(w))return '';
     k++;
+    if(w==='-t'&&P.profile.irix){ /* IRIX's csh: -t fd, is that descriptor a terminal (here: one not taken by a pipe or a file) */
+      if(op(W[k]))bad('Missing file name');
+      var fd=unq(W[k++]);
+      return ig?'':String(+(fd==='0'?!P.stdin():fd==='1'||fd==='2'?!P.piped():false));
+    }
+    if(P.profile.irix&&/^-[cbpugks]$/.test(w)){ /* IRIX's csh: character or block special, a pipe, set-user-id, set-group-id, sticky, not empty */
+      if(op(W[k]))bad('Missing file name');
+      var g=unq(W[k++]),gn=ig?null:P.find(P.glob(g)[0]),gm=gn?P.modeOf(gn):'',gc=w.charAt(1);
+      return ig?'':String(+(!!gn&&(gc==='c'?gm.charAt(0)==='c'||!!gn.dev:gc==='b'?gm.charAt(0)==='b':gc==='p'?gm.charAt(0)==='p':gc==='u'?/s/i.test(gm.charAt(3)):gc==='g'?/s/i.test(gm.charAt(6)):gc==='k'?/t/i.test(gm.charAt(9)):gn.type!=='d'&&P.fsize(gn)>0)));
+    }
     if(/^-[erwxfdzo]/.test(w)){
       if(op(W[k]))bad('Missing file name');
       var f=unq(W[k++]);
@@ -275,7 +286,8 @@ function test(t,as,then){ /* then(true or false) for the expression in t, or not
     return r.n;
   },function(e,n,any,last){if(e)said(e,as);else then(!!n,any,last)});
 }
-P.cshWhile=function(t,then){test(t,'while',then)}; /* while ( expr ): the loop asks before each time round */
+P.cshWhile=function(t,then){test(t,'while',then)};
+P.cshIf=function(t,then){test(t,'if',then)}; /* if ( expr ) then: which of its parts runs */ /* while ( expr ): the loop asks before each time round */
 P.cshWhileRead=function(t){ /* typed at the prompt, dowhile reads the expression without working it out (exp0 with ignore) before it reads the
                                loop: false once an error there has been said, at the while line */
   if(P.profile.bsd43&&!t.trim()){bferr('while: Too few arguments.');return false} /* the builtin table's least: one word */

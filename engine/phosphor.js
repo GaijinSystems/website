@@ -3226,6 +3226,7 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
     }
     if((ch==="'"||ch==='"')&&(close=ch==='"'&&!CSH?closeDq(s,i):s.indexOf(ch,i+1))>=0){ /* a quote anywhere in a word: a"&"b is a&b */
       var inside=s.slice(i+1,close),given=inside;
+      if(CSH)inside=inside.replace(/\\!/g,'!'); /* csh's lexer: a backslash before ! quotes it against history, in either quotes, and goes (sh.lex.c) */
       if(ch==='"')inside=varsIn(CSH?inside:inside.replace(/\\([$`"\\\n])/g,function(m,x){return x==='\n'?'':guard(x)}),!CSH); /* sh: inside "", a backslash quotes only $ ` " \ and a newline; csh's quotes have no backslash in them */
       w=(w||'')+inside;quoted=true;
       if(!redir)add(inside+ch,given+ch);
@@ -4559,6 +4560,17 @@ function parseTree(lines){
     if(w==='else'){i++;n.els=block(['fi'])}
     return amp(n,expect('fi'));
   }
+  function cifNode(t){ /* csh: the lines up to else or endif; else if ( ) then on the else's line goes on the same if, sharing its endif (sh.func.c doif, doelse) */
+    var n={k:'cif',cond:t.replace(/^if/,'').replace(/then$/,'')};
+    n.then=block(['else','endif']);
+    if(firstWord(S[i])==='else'){
+      var el=S.ln[i];i++;
+      if(i<S.length&&S.ln[i]===el&&/^if\s*\(.*\)\s*then$/.test(S[i])){n.els=[cifNode(S[i++])];return n}
+      n.els=block(['endif']);
+    }
+    expect('endif');
+    return n;
+  }
   function block(stops){
     var out=[],pend=null,ln0;
     for(;;){
@@ -4607,6 +4619,7 @@ function parseTree(lines){
         var b2=block(['done']);
         out.push(amp({k:w,cond:cond,body:b2},expect('done')));
       }
+      else if(CSH&&/^if\s*\(.*\)\s*then$/.test(t))out.push(cifNode(t)); /* csh's if ( expr ) then ... else ... endif */
       else if(w==='if'&&!(CSH&&/^if\s*\(/.test(t))){ins(t.replace(/^\S+\s*/,''));out.push(ifNode())} /* csh's one-line if is a command */
       else if(w==='case'){
         if(V7M&&t==='case')throw new Error("syntax error: `newline' unexpected"); /* V7: chkword() */
@@ -4814,6 +4827,7 @@ function loopStmt(st){
     })();
     return;
   }
+  if(st.k==='cif'){PH.cshIf(st.cond,function(yes){if(LOOP)return;if(yes)runBlock(st.then);else if(st.els)runBlock(st.els)});return}
   if(st.k==='if'){
     runBlock(st.cond);
     queue(function(){if(LOOP)return;if(STATUS===0)runBlock(st.then);else if(st.els)runBlock(st.els);else if(PROFILE.bash)STATUS=0});  /* bash: 0 when no branch ran; V7's execute() leaves the condition's */
@@ -6011,6 +6025,7 @@ function welcome(){
   if(IRX)V7.umask=18; /* IRIX: init's umask, 022 */
   say(PROFILE.welcome);
   if(PROFILE.mail.length&&!RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
+  if(IRX&&CSH)delete ENV.TERM; /* IRIX's login sets no TERM on a serial line: .login's tset asks, from /etc/ttytype */
   if(IRX&&CSH)['.cshrc','.login'].forEach(function(f){ /* IRIX's csh, started by login as -csh: it sources ~/.cshrc, then (a login shell) ~/.login */
     var n=find((ST.home==='/'?'':ST.home)+'/'+f);
     if(n&&n.type==='f'&&!n.prot&&may(n,'r'))queue(function(){runScript(textOf(n),null,{name:f})});
