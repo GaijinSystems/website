@@ -1020,9 +1020,11 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
       ['-tilde -flusho -mdmbuf -litout -pass8 -nohang ','err'],['-pendin -decctlq -noflsh ','err']].concat(TB.map(function(l){return [l,'err']})));
     return;
   }
-  if(P.profile.irix&&!a.length){ /* SVR3's stty.c prmodes(): the speed and the control modes, the characters that differ from termio.h's (DEL, ^\, #, @, ^D),
-                                     then the input, output and local modes worth telling: getty's SANE and TAB3 (gettydefs), with ^C, ^H and ^U as this terminal has them */
-    P.say(['speed '+(P.baud()||9600)+' baud; -parity hupcl ','intr = ^C; erase = ^H; kill = ^U; ','brkint -inpck icrnl -ixany onlcr tab3 ','echo -echoe echok ']);
+  if(P.profile.irix&&!a.length){ /* SVR3's stty.c prmodes(), as IRIX's stty has it: the speed and the control modes, the characters that differ from IRIX's
+                                     sys/termio.h (intr DEL, erase ^H, kill ^U, swtch ^Z under csh), then the input, output and local modes worth telling. Port 2
+                                     comes up with gettydefs' co_9600 (SANE TAB3 CLOCAL: getty's SANE is 7 bits, even parity), and the guest's .login, as SGI
+                                     ships it, sets "stty intr '^C' echoe" */
+    P.say(['speed '+(P.baud()||9600)+' baud; evenp clocal ','intr = ^C; ','brkint -inpck icrnl -ixany onlcr tab3 ','echo echoe echok ']);
     return;
   }
   if(!a.length){
@@ -1066,10 +1068,10 @@ function v7stty(a){
     else P.typeLine('unknown mode: '+w,'err');
   }
 }
-/* file: IRIX's programs are MIPS big-endian COFF (magic 0x160, as its /etc/magic names it) */
+/* file: what each file seems to be; a machine with P.fileType(node) words the ones it knows itself (IRIX, from its /etc/magic) */
 cmd('file','guess what a file is','file file ...','says what sort of thing each file seems to be.',function(a){
   a.forEach(function(x){
-    var n=P.unread(P.find(x)),k=!n?'cannot stat':n.type==='d'?'directory':n.dev?(n.type==='b'?'block':'character')+' special ('+n.dev[0]+'/'+n.dev[1]+')':n.prot?'cannot open':n.bin?(P.profile.perror?'demand paged pure executable':P.profile.irix?'mipseb demand paged executable':'pure executable'):/\.c$/.test(n.name)?'c program text':'ascii text';
+    var n=P.unread(P.find(x)),own=n&&!n.prot&&P.fileType?P.fileType(n):null,k=own?own:!n?'cannot stat':n.type==='d'?'directory':n.dev?(n.type==='b'?'block':'character')+' special ('+n.dev[0]+'/'+n.dev[1]+')':n.prot?'cannot open':n.bin?(P.profile.perror?'demand paged pure executable':'pure executable'):/\.c$/.test(n.name)?'c program text':'ascii text';
     P.typeLine(x+':\t'+k);
   });
 });

@@ -1958,7 +1958,7 @@ function homeAt(){ /* where a login under another name has taken the boot home (
   var a=BASE&&!PROFILE.home&&BASE.get(HOME0);if(!a)return null;
   for(var s=[],x=a.n,i=0;x&&x!==ROOT&&i<256;i++){s.unshift(x.name);x=x.parent}
   var p='/'+s.join('/');
-  return x===ROOT&&p!==HOME0&&p===(RP?RP.home:ST.home)&&!find(HOME0,true)?p:null;
+  return x===ROOT&&p!==HOME0&&(p===(RP?RP.home:ST.home)||!!VHN&&p===PROFILE.homes+'/'+VHN)&&!find(HOME0,true)?p:null;
 }
 function asBoot(p,H){return H&&(p===H||p.indexOf(H+'/')===0)?HOME0+p.slice(H.length):p} /* kept under the boot home's own name: every reload logs in as the boot user */
 function tree(){ /* path -> node, each folder once (a link to one is listed, not walked again) */
@@ -2006,7 +2006,7 @@ function ser(n,p,at){ /* at: where it is kept; anywhere else it is a link */
 }
 function keepFiles(){ /* false when something more than before could not be kept: the disk is full */
   if(!KEEP||!BASE||WRECKED)return true;
-  var H=homeAt();ASU=H?{user:RP?RP.user:ST.user,home:find(H,true)}:null;
+  var H=homeAt();ASU=H?{user:VHN&&H===PROFILE.homes+'/'+VHN?VHN:RP?RP.user:ST.user,home:find(H,true)}:null;
   var now=tree(),keep={},gone={},any=false;
   if(LAST&&LAST.size===now.size&&Array.from(now).every(function(e){var a=LAST.get(e[0]);return a&&same(a,e[1])}))return true; /* nothing changed since */
   var at=firsts(now);
@@ -2459,6 +2459,12 @@ function runOne(s,words,src){
     if(!there)f=null; /* the shell finds nothing to run */
   }
   if(f&&SV&&c.indexOf('/')<0)svHash(c,1); /* pathlook(): a program found in PATH goes in the hash table */
+  if(PH.runBin&&(!f||c.indexOf('/')>=0)){ /* a program made on the machine (IRIX's cc): named by its path, or found in a directory of PATH, . among them;
+                                             PH.runBin(node, words) says whether it ran it */
+    var rb=c.indexOf('/')>=0?find(c):null;
+    if(!rb){var PR=(has(ENV,'PATH')?ENV.PATH:'').split(':');for(var pr=0;pr<PR.length&&!rb;pr++){var rn=find((PR[pr]||'.')+'/'+c,true);if(rn&&rn.type==='f'&&rn.bin)rb=rn}}
+    if(rb&&rb.type==='f'&&rb.bin&&PH.runBin(rb,words))return;
+  }
   if(!f&&c.indexOf('/')>=0){ /* /bin/ls runs ls; any other path is not a program */
     var n=find(c);
     if(n&&n.bin&&has(CMDS,n.name)){f=CMDS[n.name];name=n.name}
@@ -5327,6 +5333,7 @@ function accounts(){ /* the names /etc/passwd and /etc/group have, where the mac
   return A;
 }
 var TRIED=''; /* the name the password being asked for is for */
+var VHN=null; /* on a machine with open accounts (PH.openLogin): the name the visitor's own home folder goes by now, when not the boot user's */
 function loginPrompt(){ /* the login prompt; where the machine has PH.loginOnReturn (VMS), an idle line that waits for RETURN to ask for it */
   if(PH.loginOnReturn)prompt('','wait');else prompt(PROFILE.loginPrompt,'login');
 }
@@ -5337,13 +5344,22 @@ function login(name){
   var usr=find(PROFILE.homes);
   if(PROFILE.backdoor&&n===PROFILE.backdoor){setRoot(false);ST.login=now();welcome();prompt();return}
   PENDROOT=n===PROFILE.rootName&&PROFILE.rootPassword?{name:n,word:PROFILE.rootPassword}:n===PROFILE.alsoRoot?{name:n,word:PROFILE.alsoRootWord}:null;
-  if(PENDROOT||(PROFILE.closedDoor&&n!==ST.user&&n!==PROFILE.user)||n===PROFILE.rootName||n===OWNER||!LOGIN_NAME.test(n)||(n!==ST.user&&usr&&usr.kids[n])||n!==ST.user&&n!==PROFILE.user&&accounts().has(n)){prompt('Password:','password');return} /* the system's own accounts (bin, daemon): their password is one no typing gives (*), so login says Login incorrect */
-  var h=!PROFILE.home&&usr&&usr.kids[ST.user]; /* the home folder follows whoever logs in */
-  if(h&&n!==ST.user){ /* and what was the last login's in it is the new one's; the site owner's files stay theirs */
-    delete usr.kids[ST.user];h.name=n;usr.kids[n]=h;
-    var old=ST.user,seen=new Set();
+  var open=!PENDROOT&&PH.openLogin&&n!==PROFILE.user?PH.openLogin(name.trim()):null; /* an account with nothing in its password field (IRIX's demos, tutor, tour, lp, 4Dgifts):
+    login asks no password, and it starts at its own home; {name, home, run}: run, if given, takes the line over instead of a shell */
+  if(open){
+    ST.user=open.name;ST.home=open.home;ST.cwd=open.home;ST.login=now();
+    if(open.run){open.run();queue(function(){LOGOUT=false},true);return} /* a program for a shell, which ends with the line hung up (PH.logout): the next login is a fresh one */
+    welcome();if(open.after)open.after();prompt();return;
+  }
+  var vh=PH.openLogin?VHN||PROFILE.user:ST.user; /* the visitor's home folder's name: logging in to an open account leaves it where it is */
+  if(PENDROOT||(PROFILE.closedDoor&&n!==ST.user&&n!==PROFILE.user)||n===PROFILE.rootName||n===OWNER||!LOGIN_NAME.test(n)||(n!==vh&&usr&&usr.kids[n])||n!==vh&&n!==PROFILE.user&&accounts().has(n)){prompt('Password:','password');return} /* the system's own accounts (bin, daemon): their password is one no typing gives (*), so login says Login incorrect */
+  var h=!PROFILE.home&&usr&&usr.kids[vh]; /* the home folder follows whoever logs in */
+  if(h&&n!==vh){ /* and what was the last login's in it is the new one's; the site owner's files stay theirs */
+    delete usr.kids[vh];h.name=n;usr.kids[n]=h;
+    var old=vh,seen=new Set();
     (function walk(d){if(seen.has(d))return;seen.add(d);if(d.owner===old)d.owner=n;if(d.group===old)d.group=n;if(d.type==='d')Object.keys(d.kids).forEach(function(k){if(d.kids[k].parent===d)walk(d.kids[k])})})(h); /* only what is in it: not what a link in it names */
   }
+  if(PH.openLogin)VHN=n===PROFILE.user?null:n;
   ST.user=n;ST.home=PROFILE.home||PROFILE.homes+'/'+n;ST.cwd=ST.home;ST.login=now();
   welcome();prompt();
 }
