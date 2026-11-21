@@ -164,6 +164,10 @@ function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
     P.typeLine("cp: cannot create regular file '"+tn+"': "+(/\/$/.test(tn)?'Not a directory':!up?why(P.dirOf(to)):'Permission denied'),'err');return false;
   }
   var t=P.find(to);
+  if(t&&!t.dev&&t!==n){ /* the copy has the same bytes: a file of bytes keeps them, and a program is the program, which runs under its new name */
+    if(typeof n.raw==='string'){t.raw=n.raw;t.size=n.raw.length}
+    if(n.bin&&!t.bin){t.bin=n.bin;t.prog=n.prog||n.name;if(n.size)t.size=n.size;if(!o.keep&&n.mode&&t.mode&&t.mode.length===10)t.mode=t.mode.split('').map(function(ch,i){return i&&i%3===0&&n.mode.charAt(i)==='x'&&t.mode.charAt(i-2)==='r'?'x':ch}).join('')} /* its x bits too, where the new file's r bits (the umask) let them */
+  }
   if(o.keep&&t&&!t.dev){t.date=n.date;if(n.mode)t.mode=n.mode;if(P.st.user==='root')t.owner=n.owner}
   return true;
 }
@@ -323,25 +327,26 @@ function newMode(spec,m){ /* the mode string m after spec, or null when spec is 
 
 var POSIXCL={alpha:'A-Za-z',digit:'0-9',alnum:'0-9A-Za-z',upper:'A-Z',lower:'a-z',space:' \\t\\n\\r\\f\\v',blank:' \\t',punct:'!-\\/:-@\\[-`{-~',print:' -~',graph:'!-~',cntrl:'\\x00-\\x1f\\x7f',xdigit:'0-9A-Fa-f'};
 function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters, its patterns (GNU's -e and -f; else the first word of rest) and its files. null: it has said what is wrong (quiet: said nothing) */
-  var fl=flags(w),rest=w.filter(function(x){return x.charAt(0)!=='-'||x==='-'&&P.profile.bash}),pats=null; /* GNU's - : its input */
+  var fl=flags(w),rest=w.filter(function(x){return x.charAt(0)!=='-'||x==='-'&&P.profile.bash}),pats=null,max=-1; /* GNU's - : its input */
   if(P.profile.bash){ /* GNU's getopt: options anywhere before --; -e PATTERNS and -f FILE, as often as you like, and then every other word is a file */
     fl='';rest=[];
     var no=function(t){if(quiet)return;P.typeLine('grep: '+t,'err');P.typeLine('Usage: grep [OPTION]... PATTERNS [FILE]...','err');P.typeLine("Try 'grep --help' for more information.",'err');P.queue(function(){P.status(2)})};
     var add=function(c,v){
       if(c==='e'){pats=(pats||[]).concat(v.split('\n'));return true}
+      if(c==='m'){if(!/^\s*[-+]?\d+$/.test(v)){if(!quiet){P.typeLine('grep: invalid max count','err');P.queue(function(){P.status(2)})}return false}max=+v;return true} /* -m NUM: GNU's, a negative one is no limit */
       var n=P.find(v);
       if(!n||n.type==='d'||n.prot||!P.may(n,'r')){if(!quiet){P.typeLine('grep: '+v+': '+(!n?P.why(v,true):n.type==='d'?'Is a directory':'Permission denied'),'err');P.queue(function(){P.status(2)})}return false}
       pats=(pats||[]).concat(P.text(n)); /* -f: a pattern a line; an empty file, none, which nothing matches */
       return true;
     };
     for(var i=0;i<w.length;i++){
-      var x=w[i],m=/^--(regexp|file)(?:=([\s\S]*))?$/.exec(x);
+      var x=w[i],m=/^--(regexp|file|max-count)(?:=([\s\S]*))?$/.exec(x);
       if(x==='--'){rest=rest.concat(w.slice(i+1));break}
-      if(m){var v=m[2]!==undefined?m[2]:w[++i];if(v===undefined){no("option '--"+m[1]+"' requires an argument");return null}if(!add(m[1]==='file'?'f':'e',v))return null;continue}
+      if(m){var v=m[2]!==undefined?m[2]:w[++i];if(v===undefined){no("option '--"+m[1]+"' requires an argument");return null}if(!add(m[1].charAt(0)==='r'?'e':m[1].charAt(0),v))return null;continue}
       if(/^-[^-]/.test(x)){
         for(var j=1;j<x.length;j++){
           var c=x.charAt(j);
-          if(c!=='e'&&c!=='f'){fl+=c;continue}
+          if(c!=='e'&&c!=='f'&&c!=='m'){fl+=c;continue}
           var val=j+1<x.length?x.slice(j+1):w[++i];
           if(val===undefined){no("option requires an argument -- '"+c+"'");return null}
           if(!add(c,val))return null;
@@ -353,10 +358,24 @@ function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters
     }
     if(pats)rest.unshift(null); /* the files are all the words */
   }
-  return {fl:fl,rest:rest,pats:pats};
+  return {fl:fl,rest:rest,pats:pats,max:max};
+}
+function ereBre(p){ /* GNU's -E: an extended expression as the same thing in GNU's basic syntax, which greSrc reads: ( ) | + ? { } are the
+                      operators and \( \) \| \+ \? \{ \} the characters themselves, the other way round from the basic ones; [ ] as it is */
+  var o='';
+  for(var i=0;i<p.length;i++){
+    var c=p.charAt(i);
+    if(c==='['){var j=i+1;if(p.charAt(j)==='^')j++;if(p.charAt(j)===']')j++;
+      for(;j<p.length&&p.charAt(j)!==']';j++)if(p.charAt(j)==='['&&/^\[[:.=]/.test(p.slice(j))){var e=p.indexOf(p.charAt(j+1)+']',j+2);if(e>0)j=e+1}
+      o+=p.slice(i,j+1);i=j;continue}
+    if(c==='\\'){var n=p.charAt(++i);o+=/[()|+?{}]/.test(n)?n:'\\'+n;continue}
+    if(c==='{'&&!/^\{\d*,?\d*\}/.test(p.slice(i))){o+='{';continue} /* not a count: GNU's takes it as the character */
+    o+=/[()|+?{}]/.test(c)?'\\'+c:c;
+  }
+  return o;
 }
 function grepRe(o,lit){ /* the pattern those words give (pieces: its patterns' sources, one by one), or what is wrong with it thrown */
-  var gnu=P.profile.bash,fl=o.fl,pats=o.pats,one=function(p){return gnu&&/F/.test(fl)?p.replace(/[\\^$.*+?()[\]{}|\/]/g,'\\$&'):greSrc(p,gnu,gnu||P.profile.sysv,lit)}; /* GNU's -F: the pattern as it is */
+  var gnu=P.profile.bash,fl=o.fl,pats=o.pats,one=function(p){return gnu&&/F/.test(fl)?p.replace(/[\\^$.*+?()[\]{}|\/]/g,'\\$&'):greSrc(gnu&&/E/.test(fl)?ereBre(p):p,gnu,gnu||P.profile.sysv,lit)}; /* GNU's -F: the pattern as it is */
   var off=0; /* each -e's groups: \1 in the second pattern is its own first group, after the first pattern's */
   var pieces=pats?pats.map(function(p){var r=reShift(one(p),off);off+=r.n;return r.s}):[one(o.rest[0])];
   var re=P.safeRe(pats?(pieces.length?pieces.map(function(x){return '(?:'+x+')'}).join('|'):'(?!)'):pieces[0],/i/.test(fl)?'i':''); /* several: any of them */
@@ -507,16 +526,23 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
      nothing and stops at the first match, which makes the status 0 whatever went wrong */
   var v7=!gnu&&!P.profile.csh,sys5=!gnu&&P.profile.sysv,S=/s/.test(fl);
   var quiet=gnu?/q/.test(fl):S&&!sys5,hush=S&&(gnu||sys5),F=rest.slice(1),many=F.length>1&&!((gnu||P.profile.perror)&&/h/.test(fl)),total=0,bad=false;
+  if(gnu&&/[xw]/.test(fl)){ /* -x: the whole line; -w: with no word character either side */
+    var wrap=function(r){return r&&P.safeRe(/x/.test(fl)?'^(?:'+r.source+')$':'(?<![A-Za-z0-9_])(?:'+r.source+')(?![A-Za-z0-9_])',r.flags)};
+    var pcs=re.pieces;set={re:wrap(set.re),also:wrap(set.also),out:wrap(set.out)};re=set.re;re.pieces=pcs.map(function(x){return wrap({source:x,flags:''}).source});set.out.pieces=re.pieces;
+  }
+  var max=gnu?o.max:-1,names=gnu&&/[lL]/.test(fl)?(/l/.test(fl)?'l':'L'):''; /* -m NUM: no more than that a file; -l, -L: only the names of the files that have one, or none */
+  if(names)many=false;
+  if(gnu&&/H/.test(fl))many=true;
   var all=only?P.safeRe(set.out.source,re.flags+'g'):null,alts=only&&gnu?grepAlts(set.out):null,also=set.also,v=/v/.test(fl),num=/n/.test(fl),cnt=/c/.test(fl); /* all: each line's exec runs to its null, which leaves lastIndex at 0 for the next */
   function scan(L,name){
     var hits=[],n=0,pre=name!==undefined&&many?name+':':'';
-    for(var i=0;i<L.length;i++){
+    for(var i=0;i<L.length&&n!==max;i++){
       var l=L[i];
       var hit=re.test(l)&&(!also||also.test(l));
       if((re.overflow||also&&also.overflow)&&gnu){dead=true;break}
       if(hit===v)continue;
       n++;
-      if(quiet&&gnu)break;
+      if(quiet&&gnu||names)break;
       var at=pre+(num?(i+1)+':':'');
       if(!only){hits.push(at+l);continue}
       if(v)continue; /* -v -o: the lines that do not match have no matching part to print */
@@ -537,7 +563,8 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
       if((all.overflow||ovf)&&gnu){dead=true;break}
     }
     total+=n;
-    if(!quiet&&!(dead&&cnt)){if(cnt)P.typeLine(pre+n);else P.say(hits)}
+    if(names){if(!quiet&&!n===(names==='L'))P.typeLine(name===undefined?'(standard input)':name)}
+    else if(!quiet&&!(dead&&cnt)){if(cnt)P.typeLine(pre+n);else P.say(hits)}
     if(dead){P.typeLine('grep: memory exhausted','err');stop=true} /* the matcher's budget spent (regexec's REG_ESPACE): GNU's xalloc_die, after what it has printed */
     return n;
   }
@@ -812,9 +839,48 @@ cmd('head','print the first lines','head [ -n ] [ file ... ]',function(pr){
 cmd('tail','print the last lines','tail [ -n ] [ file ... ]',function(pr){
   return [null,pr.bash?['print the last 10 lines of the files, taken as one, to standard output. with no file, read standard input.','',
     '-NUM   print the last NUM lines instead of the last 10.']:['prints the last n lines, normally 10.']];
-},function(a){
+},function(a,raw,words){
+  if(P.profile.bash){gnuTail(words.slice(1));return}
   var n=count(a,10);P.input(operands(a),function(L){var R=n?L.slice(-n):[];R.open=!!L.open&&R.length>0;P.say(R)});
 });
+function gnuTail(w){ /* GNU tail: -n [+]NUM and -c [+]NUM (+NUM: from that line or byte on), -NUM first; each file in turn, with a ==> name <== header when there are more than one (-q none, -v always) */
+  var n=10,from=false,bytes=false,F=[],q=false,v=false,i,m;
+  function bad(x){P.typeLine("tail: invalid number of "+(bytes?'bytes':'lines')+": '"+x+"'",'err');P.queue(function(){P.status(1)})}
+  function num(x,b){bytes=b;var r=/^([+-]?)(\d+)$/.exec(x);if(!r)return false;n=+r[2];from=r[1]==='+';return true}
+  if(w[0]&&/^-\d+$/.test(w[0])){n=+w[0].slice(1);w=w.slice(1)}
+  for(i=0;i<w.length;i++){
+    var x=w[i];
+    if(x==='--'){F=F.concat(w.slice(i+1));break}
+    if((m=/^--(lines|bytes)(?:=(.*))?$/.exec(x))){var vv=m[2]!==undefined?m[2]:w[++i];if(vv===undefined||!num(vv,m[1]==='bytes')){bad(vv===undefined?'':vv);return}continue}
+    if(x==='--quiet'||x==='--silent'){q=true;continue}
+    if(x==='--verbose'){v=true;continue}
+    if(/^-[^-]/.test(x)){
+      for(var j=1;j<x.length;j++){
+        var c=x.charAt(j);
+        if(c==='n'||c==='c'){var val=j+1<x.length?x.slice(j+1):w[++i];if(val===undefined){P.typeLine("tail: option requires an argument -- '"+c+"'",'err');P.typeLine("Try 'tail --help' for more information.",'err');P.queue(function(){P.status(1)});return}if(!num(val,c==='c')){bad(val);return}break}
+        if(c==='q'){q=true;continue}
+        if(c==='v'){v=true;continue}
+        if(c==='f'||c==='F'||c==='s'||c==='z')continue;
+        P.typeLine("tail: invalid option -- '"+c+"'",'err');P.typeLine("Try 'tail --help' for more information.",'err');P.queue(function(){P.status(1)});return;
+      }
+      continue;
+    }
+    F.push(x);
+  }
+  function cut(L){
+    if(!bytes){var R=from?L.slice(Math.max(0,n-1)):n?L.slice(-n):[];R.open=!!L.open&&R.length>0;return R}
+    var s=P.joined(L),t=from?s.slice(Math.max(0,n-1)):n?s.slice(-n):'',T=t.split('\n');if(T[T.length-1]==='')T.pop();else T.open=true;return T;
+  }
+  if(!F.length){P.input([],function(L){P.say(cut(L))});return}
+  var head=(F.length>1||v)&&!q,first=true;
+  F.forEach(function(x){P.queue(function(){
+    if(x==='-'){P.input([],function(L){if(head)P.typeLine((first?'':'\n')+'==> standard input <==');first=false;P.say(cut(L))});return}
+    var nd=P.unread(P.find(x));
+    if(!nd||nd.type==='d'||nd.prot){P.typeLine(nd&&nd.type==='d'&&!nd.prot?"tail: error reading '"+x+"': Is a directory":"tail: cannot open '"+x+"' for reading: "+(!nd?P.why(x,true):'Permission denied'),'err');P.queue(function(){P.status(1)});return}
+    if(head){if(!first)P.typeLine('');P.typeLine('==> '+x+' <==')}first=false;
+    P.say(cut(P.text(nd)));
+  })});
+}
 cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
   var D=['copies its input, changing each character of string1 into the matching one of string2. ranges like a-z work.'];
   if(pr.bash)return [null,D.concat(['','-c, -C, --complement   use the complement of string1','-d, --delete   delete characters in string1, do not translate','-s, --squeeze-repeats   replace each sequence of a repeated character that is listed in the last specified string with a single occurrence of that character',
@@ -831,9 +897,10 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
     if(bad){P.typeLine(bad,'err');if(/extra/.test(bad)&&d&&!sq)P.typeLine('Only one string may be given when deleting without squeezing repeats.','err');else if(/after/.test(bad))P.typeLine(d?'Two strings must be given when both deleting and squeezing repeats.':'Two strings must be given when translating.','err');P.typeLine("Try 'tr --help' for more information.",'err');return}
   }
   else if(W.length<(o?1:2)&&!P.profile.perror){P.typeLine('usage: '+P.man.tr.syn);return}
+  var TRESC={a:'\u0007',b:'\b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v'};
   var CL={alpha:'A-Za-z',digit:'0-9',lower:'a-z',upper:'A-Z',alnum:'0-9A-Za-z',space:' \t',punct:'!-/:-@[-`{-~'};
   function span(s){
-    if(gnu)s=s.replace(/\[:(\w+):\]/g,function(m,k){return CL[k]||m}).replace(/\\(.)/g,function(m,x){return x==='n'?'\n':x==='t'?'\t':x});
+    if(gnu)s=s.replace(/\[:(\w+):\]/g,function(m,k){return CL[k]||m}).replace(/\\([0-7]{1,3}|.)/g,function(m,x){return /^[0-7]/.test(x)?String.fromCharCode(parseInt(x,8)&255):P.has(TRESC,x)?TRESC[x]:x}); /* GNU's \NNN in octal, \n \t and the rest */
     return s.replace(/(.)-(.)/g,function(m,x,y){var o='';for(var k=x.charCodeAt(0);k<=y.charCodeAt(0);k++)o+=String.fromCharCode(k);return o});
   }
   var from=span(W[0]||''),to=span(W[1]||''),tr=!d&&W.length>1,sqs=sq?(d||W.length<2?(d?to:from):to):'',sqc=sq&&!d&&W.length<2&&c;
@@ -1085,6 +1152,7 @@ function shRun(a,raw){
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0));return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
   var c=a[0]==='-c'&&/^\s*\S+\s+(?:-c|'-c')\s+(.*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
+  if(c&&P.profile.bash&&a.length>1){var me=P.nameOf((raw||'sh').trim().split(/\s+/)[0]);P.runScript(a[1].split('\n'),[a.length>2?a[2]:me].concat(a.slice(3)));return} /* bash -c 'string' [name [arg ...]]: name is $0 (else the shell's own), the rest $1 on */
   if(c){P.runScript([P.unquote(c[1])]);return}
   var n=P.unread(P.find(a[0]));
   function fail(m,st){P.typeLine(m,'err');P.queue(function(){P.status(st)})}

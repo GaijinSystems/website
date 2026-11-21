@@ -462,7 +462,13 @@ function Vi(name,S,o){
         return;
       }
       case '=':msg=String(b===null?L.length:b);return;
-      case '!':msg='No shell escape here: quit first';return;
+      case '!':{ /* :!command: the screen put aside while it runs on the terminal's lines, then a key brings it back (vim's prompt; System V vi's ex) */
+        var sc=(bang?'!':'')+arg;
+        if(!sc.trim()){msg=P.profile.bash?'E471: Argument required':"Incomplete shell escape command - use 'shell' to get a shell";return}
+        var vim=!!P.profile.bash;
+        S.shell(sc,function(){msg='';render()},{before:[':!'+sc],after:[vim?'':'!'],prompt:vim?'Press ENTER or type command to continue':'[Hit return to continue]'});
+        return;
+      }
       case 'vi':case 'visual':return;
       default:msg=cmd+': Not an editor command';
     }
