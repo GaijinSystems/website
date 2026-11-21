@@ -160,12 +160,26 @@ P.command({names:['cat'],core:true,help:'print a file',path:'/bin',
     'locked files cannot be opened, and neither can folders.'],bugs:[
     'cat of a program prints exactly what you deserve.']},
   run:function(a){
-    if(!a.length){P.input([],function(L){P.say(L)});return} /* its pipe, or the keyboard until ^D */
+    var show=function(L){P.say(L)},o='';
+    if(P.profile.bsd43){ /* 4.3BSD's cat.c: -n numbers the lines, -b only those not blank, -s squeezes blank lines to one, -v shows control
+                            characters as ^X and ^? and the eighth bit as M-, -e (with -v) a $ at each line's end, -t (with -v) tabs as ^I; -u is accepted */
+      while(a.length&&/^-./.test(a[0])){o+=a[0].slice(1);a=a.slice(1)}
+      if(o){
+        var b=/b/.test(o),num=b||/n/.test(o),sq=/s/.test(o),e=/e/.test(o),t=/t/.test(o),v=e||t||/v/.test(o),k=0,blank=false;
+        var vis=function(l){if(!v)return l;var r='';for(var i=0;i<l.length;i++){var c=l.charCodeAt(i)&255;if(c===9&&!t){r+='\t';continue}if(c>=128){r+='M-';c-=128}r+=c<32?'^'+String.fromCharCode(c+64):c===127?'^?':String.fromCharCode(c)}return r};
+        show=function(L){var R=[];L.forEach(function(l,i){
+          if(sq&&l===''){if(blank)return;blank=true}else blank=false;
+          var x=vis(l)+(e&&!(L.open&&i===L.length-1)?'$':'');
+          if(num&&!(b&&l===''))x=String(++k).padStart(6)+'\t'+x;
+          R.push(x)});R.open=L.open;P.say(R)};
+      }
+    }
+    if(!a.length){P.input([],show);return} /* its pipe, or the keyboard until ^D */
     a.forEach(function(x){
       var n=P.unread(P.find(x));
       if(!n||n.prot||n.type==='d')P.oops('',x,n,P.profile.irix?'cat: cannot open '+x:"cat: can't open "+x); /* SVR3.1's cat.c: cannot open */
       else if(n.bin)P.typeLine('^G^A^@^@^D^P^@^@^@^@^@^@^A^@'+n.name+'^@^H^@^@','dim');
-      else if(n.body)P.say(P.body(n));
+      else if(n.body){if(o)show(P.text(n));else P.say(P.body(n))}
     });
   }});
 
