@@ -1,23 +1,16 @@
-/* PHOSPHOR-9 terminal: shell commands (help, man, alias, echo, clear, exit, sound).
+/* PHOSPHOR-9 terminal: shell commands (man, alias, echo, clear, exit).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
 (function(P){
 'use strict';
 
-P.command({names:['help'],core:true,terminal:true,
-  man:function(pr){return {what:'list the commands',syn:'help',desc:[
-    'lists the commands, alphabetically, with a few words about each, and apart from them the ones the terminal answers itself. man name says more about any of them.',
-    '',
-    'name '+(pr.bash?'--help':'-h')+' prints the synopsis of a command that has a manual page.']}},
-  run:function(){P.say(P.helpLines())}}); /* the same list as SET-UP's HELP page */
-
 P.command({names:['man'],core:true,help:'the manual',
   man:{what:'print the manual',syn:'man name',desc:[
-    'prints the manual page for name. with no name, lists the commands, as help does; berkeley\'s man just says how to use it.']},
+    'prints the manual page for name. with no name, says how to use it.']},
   run:function(a){
     if(!a[0]){
       if(P.profile.perror){P.typeLine('Usage: man [ section ] name ...');return}
-      if(P.has(P.cmds,'help')){P.cmds.help([],'help');return}
-      P.say(['usage: man name',['pages: '+Object.keys(P.man).sort().join(', '),'dim',{hang:7}]]); /* help is switched off */
+      if(P.profile.bash){P.say(['What manual page do you want?',"For example, try 'man man'."]);P.status(1);return} /* man-db's man.c */
+      P.say(['usage: man name',['pages: '+Object.keys(P.man).sort().join(', '),'dim',{hang:7}]]);
       return;
     }
     var bsd=P.profile.perror,irix=P.profile.csh&&!bsd,sec='',sub='',i;
@@ -254,19 +247,6 @@ P.command({names:['export'],noHelpFlag:true,enabled:function(p){return !p.bash&&
       if(!/^[A-Za-z_]\w*$/.test(W[i])){P.failed(W[i]+': is not an identifier');return} /* V7's lookup: failed(nam, notid), and the rest of the line goes */
       EXPORTED[W[i]]=true;
     }
-  }});
-
-P.command({names:['sound'],core:true,terminal:true,help:'keyclicks on or off',
-  man:{what:'keyclicks on or off',syn:'sound [ on | off ]',desc:[
-    'turns the keyclicks on or off. with no argument, reports which. the browser stays silent until the first tap or keypress, whatever this says. this browser remembers which you chose.']},
-  run:function(a){
-    var m=a[0]||'';
-    if(m==='on'){if(!P.sound(true)){P.typeLine('no sound hardware detected.','err');return}P.typeLine('keyclicks on.')}
-    else if(m==='off'){P.sound(false);P.typeLine('keyclicks off.')}
-    else P.say([
-      'keyclicks '+(P.sound()?'on':'off'),
-      ['usage: sound on|off','dim']
-    ]);
   }});
 
 })(window.Phosphor);

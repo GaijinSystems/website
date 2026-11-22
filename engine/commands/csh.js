@@ -3,6 +3,17 @@
 (function(P){
 'use strict';
 function on(p){return p.csh}
+/* source: csh's dosource (4.3BSD sh.func.c, as IRIX's csh has it too): source [-h] name; this shell reads name's commands, so what it
+   sets and aliases stays (a .cshrc, a .login). -h only puts them in the history, which here they are not */
+P.command({names:['source'],noHelpFlag:true,enabled:on,run:function(a,raw,w){
+  var W=w.slice(1),hist=false;
+  if(W[0]==='-h'){hist=true;W.shift()}
+  if(!W.length){P.failed('source: Too few arguments.');return}
+  var f=W[0],p=f.replace(/^~(?=\/|$)/,P.st.home),n=P.named(P.norm(p));
+  if(!n||n.type!=='f'||n.prot||!P.may(n,'r')){P.failed(f+': '+(n&&n.type==='d'?'Not a regular file':n?'Permission denied':'No such file or directory')+'.');return}
+  if(hist)return;
+  P.runScript(P.text(n),null,{name:f});
+}});
 P.command({names:['history'],noHelpFlag:true,enabled:on,run:function(a){
   var H=P.hist().map(function(l,i){return String(i+1).padStart(6)+'  '+l});
   if(P.profile.bsd43){ /* 4.3BSD's dohist: history [-rh] [n]: the last n events (n: $history, and none when that is unset or 0), -r newest first, -h without numbers */

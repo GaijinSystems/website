@@ -192,63 +192,6 @@ P.command({names:['ping'],path:'/etc',
         Math.round(o.reduce(function(s,x){return s+x},0)/o.length)+'/'+Math.round(Math.max.apply(null,o))},'',null,{hang:4});
   }});
 
-/* fill: the terminal's own switch, on every machine. */
-P.command({names:['fill'],terminal:true,noHelpFlag:true,help:'bigger screen, on or off',
-  man:{what:'make the monitor as big as the window',syn:'fill',desc:[
-    'puts the cable away and makes the monitor as big as the window allows. fill again puts it back. this browser remembers which you chose.']},
-  run:function(){P.fillGlass(!P.fillGlass())}});
-
-/* effects: the terminal's other switch, on every machine. */
-P.command({names:['effects'],terminal:true,help:'tube effects: auto, full or lite',
-  man:{what:'tube effects, full or lite',syn:'effects [ auto | full | lite ]',desc:[
-    'full draws the whole tube: a double glow round the text, the bright band rolling down the glass, the flicker and the swaying cable. lite does less work and looks much the same: one small glow, the band moving in small steps, the flicker held still. auto, the usual, picks lite when the browser draws without a graphics chip, or draws the warm-up slowly.',
-    '',
-    'with no argument, says which is in use. this browser remembers which you chose.']},
-  run:function(a){
-    var m=(a[0]||'').toLowerCase(),e;
-    if(/^(auto|full|lite)$/.test(m)){P.effects(m);P.typeLine('effects '+m+'.');return}
-    e=P.effects();
-    P.say([
-      'effects '+e.mode+(e.mode==='auto'?': '+(e.lite?'lite ('+e.why+')':'full'):''),
-      ['usage: effects auto|full|lite','dim']
-    ]);
-  }});
-
-/* teletype: a Teletype Model 33 instead of the glass, where the site offers it ("teletype: yes") and the machine had one (V7) */
-P.command({names:['teletype'],terminal:true,help:'print on a teletype: on or off',
-  enabled:function(p){return !!p.teletype},
-  man:{what:'use a teletype model 33 instead of the screen',syn:'teletype [ on | off ]',desc:[
-    'on prints everything on a teletype model 33, as many pdp-11 consoles were in 1979: ten characters a second, capitals only, with its clatter and its bell. off goes back to the screen.',
-    '',
-    'with no argument, says which is in use. this browser remembers which you chose.']},
-  run:function(a){
-    var m=(a[0]||'').toLowerCase();
-    if(m==='on'||m==='off'){P.teletypeMode(m==='on');P.typeLine('teletype '+m+'.');return}
-    P.say(['teletype '+(P.teletypeMode()?'on':'off'),['usage: teletype on|off','dim']]);
-  }});
-
-/* connect: the terminal stays, the machine changes. A fresh page load is a true cold start. */
-P.command({names:['connect'],terminal:true,help:'plug into another machine',
-  enabled:function(){return P.allowed.length>1},
-  man:{what:'connect this terminal to another machine',syn:'connect [ name ]',desc:[
-    'with no name, lists the machines on the line and marks the one you are on. with a name, plugs the terminal into that machine, which boots from cold.']},
-  run:function(a){
-    a=a.map(function(x){return x.toLowerCase()});
-    if(!a[0]){
-      P.say(['machines on the line:'].concat(P.allowed.map(function(id){
-        return [(id===P.machine?'* ':'  ')+id.padEnd(8)+' '+(P.catalog[id].name||'')+(P.catalog[id].year?' ('+P.catalog[id].year+')':''),'',{hang:11}];
-      })));
-      return;
-    }
-    if(P.allowed.indexOf(a[0])<0){P.typeLine('connect: '+a[0]+': no such machine','err');return}
-    if(a[0]===P.machine){P.typeLine('connect: already on '+a[0]);return}
-    P.typeLine('connecting to '+a[0]+'...');
-    P.pause(600);
-    P.queue(function(){
-      var q=new URLSearchParams(location.search);q.set('machine',a[0]);location.search=q.toString();
-    });
-  }});
-
 function shellOf(who){ /* the login shell /etc/passwd gives who, which su starts: 'csh', 'sh' (an empty field is /bin/sh), or null */
   var r=P.passwd(who);
   return !r?null:/(^|\/)csh$/.test(r[6]||'')?'csh':!r[6]||/(^|\/)sh$/.test(r[6])?'sh':null;

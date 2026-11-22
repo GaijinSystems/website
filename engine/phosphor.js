@@ -565,7 +565,7 @@ var PROFILE=(function(){
     else{var key=hd.toLowerCase();P.sec[key]=body;P.raw[key]=trimBlank(sc.lines).map(fill)} /* machine sections: banner, dmesg, ps ... */
   });
   if(ownBoot){P.sec.boot=ownBoot.body;P.raw.boot=ownBoot.raw}
-  if(!P.welcome)P.welcome=[up('welcome to '+P.name.toLowerCase()+'.'),[up('type help and press return.'),'dim']];
+  if(!P.welcome)P.welcome=[up('welcome to '+P.name.toLowerCase()+'.'),[up("the terminal's own controls are under set-up."),'dim']];
   return P;
 })();
 var CSH=!!PROFILE.csh; /* the shell's grammar is csh's: the machine's shell, but for 4.3BSD's /bin/sh while it runs (bourne()) */
@@ -1656,9 +1656,8 @@ function page(names,what,syn,desc,bugs,sec){
   names.forEach(function(n){MAN[n]=p});
   return p;
 }
-/* the terminal's own words (help, about, fill ...) and the site's text commands: the terminal answers them on every
-   machine, so help lists them apart on the machines that have man, and their manual pages say so. A word with a
-   program file is the machine's. */
+/* the site's text commands (== command: ==): the terminal answers them on every machine, so SET-UP's HELP page lists them
+   apart on the machines that have man, and their manual pages say so. A word with a program file is the machine's. */
 var TERMSAYS='the terminal answers this, not the machine.',OWN=Object.create(null);
 function install(n,fn,noh,own){ /* later definitions of the same name win */
   CMDS[n]=fn;NOH[n]=noh;delete PATHS[n];
@@ -1881,14 +1880,14 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     window.dispatchEvent(new Event('resize')); /* the glass changed size: everything re-fits */
     return on;
   },
-  /* the terminal's own pages, as the help, mail and source commands print them and SET-UP shows them */
+  /* the terminal's own pages, as SET-UP shows them */
   helpLines:function(){
     var H=HELP.slice(),man=has(CMDS,'man'),split=!PROFILE.noUnix; /* the other machines' help is all the terminal's */
     H.sort(function(a,b){return a[0].toLowerCase()<b[0].toLowerCase()?-1:1}); /* alphabetical */
     function rows(L){return L.map(function(h){return ['  '+h[0].padEnd(13)+' '+h[1],'',{hang:16}]})} /* wraps under its description */
     var own=H.filter(function(h){return split&&has(OWN,h[0])});
     return ['commands:'].concat(rows(H.filter(function(h){return own.indexOf(h)<0})),
-      own.length?['',"the terminal's, not the machine's:"]:[],rows(own),
+      own.length?['',"the owner's, not the machine's:"]:[],rows(own),
       man?['',['man name for details, or name '+(PROFILE.bash?'--help':'-h')+'.','dim']]:[]);
   },
   mailLines:function(){ /* the letter is the whole == mail == section; the engine only adds the From line */
@@ -6501,7 +6500,7 @@ function welcome(){
   if(B43){V7.umask=18;V7.fresh();CSHV.history='40'} /* 4.3BSD: init's umask (022), and the guest's .cshrc's set history=40 */
   if(IRX)V7.umask=18; /* IRIX: init's umask, 022 */
   say(PROFILE.welcome);
-  if(PROFILE.mail.length&&!RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
+  if((PH.mailWaiting?PH.mailWaiting():PROFILE.mail.length)&&!RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* where the machine has a mailbox, while letters are in it; the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
   if(IRX&&CSH)delete ENV.TERM; /* IRIX's login sets no TERM on a serial line: .login's tset asks, from /etc/ttytype */
   if(IRX&&CSH)['.cshrc','.login'].forEach(function(f){ /* IRIX's csh, started by login as -csh: it sources ~/.cshrc, then (a login shell) ~/.login */
     var n=find((ST.home==='/'?'':ST.home)+'/'+f);

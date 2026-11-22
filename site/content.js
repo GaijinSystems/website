@@ -3,7 +3,7 @@ Phosphor.content(String.raw`
 
 == welcome ==
 welcome to gaijin.systems.
-~ type help and press return.
+~ the terminal's own controls are under set-up.
 ~
 
 == about ==

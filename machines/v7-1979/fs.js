@@ -38,6 +38,9 @@ Phosphor.setup(function(P){
   sys('/dev/mem','c',{mode:'cr--r-----',dev:[8,0],prot:true});
   sys('/dev/kmem','c',{mode:'cr--r-----',dev:[8,1],prot:true});
   sys('/etc/motd','f',{body:P.profile.welcome});
+  /* the guest's mailbox, with the owner's letter in it as V7's mail(1) left it (people.js) */
+  sys('/usr/spool/mail','d',{mode:'drwxrwxr-x'});
+  P.mailbox({path:'/usr/spool/mail/'+ST.user,style:'v7',mode:'-rw-r--r--'});
   sys('/etc/passwd','f',{body:function(){
     var L=['root:VwL97VCAx1Qhs:0:1:the super-user:/:','daemon:x:1:1::/:','bin:x:3:3::/bin:'];
     if(OWNER!==ST.user)L.push(OWNER+':Zz8qT3mXcE0aU:8:2::/usr/'+OWNER+':');
