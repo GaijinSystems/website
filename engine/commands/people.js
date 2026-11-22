@@ -285,9 +285,11 @@ function compose(svr3,to,then){ /* the letter typed in, to the end of input or a
 }
 function send(to,svr3){compose(svr3,to,null)} /* mail user ...: a letter for each */
 
-/* Berkeley Mail: 4.3BSD's Mail 5.2 (/usr/ucb/Mail, and mail there) and Debian's bsd-mailx 8.1.2 */
+/* Berkeley Mail: 4.3BSD's Mail 5.2 (/usr/ucb/Mail, and mail there), IRIX 4.0.5's /usr/sbin/Mail (UCB Mail 5.2, SGI.911220) and
+   Debian's bsd-mailx 8.1.2 */
 var BM={
   bsd:{version:'5.2 6/21/85',ignore:['received','message-id','resent-message-id','status','mail-from','return-path','via'],help:'/usr/lib/Mail.help'}, /* 4.3BSD's /usr/lib/Mail.rc */
+  irix:{version:'SGI.911220',ignore:['received','message-id','resent-message-id','status','mail-from','return-path','via','x-mailer'],help:'/usr/lib/Mail.help'}, /* IRIX's /usr/lib/Mail.rc */
   deb:{version:'8.1.2 01/15/2001',ignore:['received','message-id','resent-message-id','status','mail-from','return-path','via','delivered-to']} /* Debian's /etc/mail.rc */
 };
 var DEBHELP=["Mail Command\t\t\tDescription","-------------------------\t--------------------------------------------","t [message list]\t\ttype message(s).",
@@ -505,6 +507,8 @@ P.command({names:['mail'],core:true,path:'/bin',noHelpFlag:true,help:'read your 
     if(P.profile.bsd43&&!/^\/bin\//.test(w[0]||'')){bmail(a,raw,w,'bsd');return} /* 4.3BSD: mail is /usr/ucb/mail, Berkeley Mail; /bin/mail the old one */
     binmail(a,raw,w,!!P.profile.irix);
   }});
+P.command({names:['Mail'],core:true,path:'/usr/sbin',noHelpFlag:true,help:'read your mail',enabled:function(p){return !!p.irix},man:MAILMAN, /* IRIX: Berkeley Mail; mail is System V's */
+  run:function(a,raw,w){bmail(a,raw,w,'irix')}});
 P.command({names:['mail','Mail','mailx'],core:true,path:'/usr/bin',noHelpFlag:true,help:'read your mail',enabled:function(p){return !!p.bash},man:MAILMAN, /* Debian: all three are bsd-mailx */
   run:function(a,raw,w){bmail(a,raw,w,'deb')}});
 
