@@ -533,6 +533,29 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
   var max=gnu?o.max:-1,names=gnu&&/[lL]/.test(fl)?(/l/.test(fl)?'l':'L'):''; /* -m NUM: no more than that a file; -l, -L: only the names of the files that have one, or none */
   if(names)many=false;
   if(gnu&&/H/.test(fl))many=true;
+  if(gnu&&/[rR]/.test(fl)){ /* GNU's -r and -R: each folder named (the working directory when none is, its files then named without ./) searched
+                               through in its directory's order; -r follows a symbolic link only when it is named, -R everywhere */
+    var deref=/R/.test(fl),none=!F.length,EX=[],dirs=false;
+    (none?['.']:F).forEach(function(x){
+      var nd=x==='-'?null:P.find(P.fold(x));
+      if(!nd||nd.type!=='d'){EX.push(x);return}
+      dirs=true;
+      (function walk(d,path){
+        if(d.prot||!P.may(d,'r')){EX.push(path);return} /* the loop below says Permission denied */
+        P.diskNames(d).forEach(function(k){
+          if(k==='.'||k==='..')return;
+          var c=d.kids[k];if(!c)return;
+          var p=(none&&path==='.'?'':path.replace(/\/+$/,'')+'/')+k;
+          if(c.type==='l'&&!deref)return;
+          var t=c.type==='l'?P.find(p):c;
+          if(!t)return;
+          if(t.type==='d')walk(t,p);else if(!t.dev)EX.push(p);
+        });
+      })(nd,x);
+    });
+    F=EX;if(dirs&&!/h/.test(fl))many=true;
+    if(!F.length){P.status(1);return} /* nothing to read in the folders: no match */
+  }
   var all=only?P.safeRe(set.out.source,re.flags+'g'):null,alts=only&&gnu?grepAlts(set.out):null,also=set.also,v=/v/.test(fl),num=/n/.test(fl),cnt=/c/.test(fl); /* all: each line's exec runs to its null, which leaves lastIndex at 0 for the next */
   function scan(L,name){
     var hits=[],n=0,pre=name!==undefined&&many?name+':':'';
