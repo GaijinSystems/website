@@ -26,4 +26,13 @@ P.command({names:['connect'],terminal:true,help:'plug into another machine',
       var q=new URLSearchParams(location.search);q.set('machine',a[0]);location.search=q.toString();
     });
   }});
+/* SET-UP's CONNECT offers the same: every machine, the ones that run on the demo site marked so and opened there */
+P.connectOffer=function(list){
+  var ids=Object.keys(P.catalog).sort(function(x,y){return (P.catalog[x].year||0)-(P.catalog[y].year||0)}),here=P.allowed;
+  return ids.map(function(id){
+    var m=P.catalog[id],away=here.indexOf(id)<0,e={id:id,name:m.name||id,year:m.year,current:id===P.machine};
+    if(away){e.note='demo site';e.go=function(){location.href='https://'+DEMO+'/?machine='+encodeURIComponent(id)}}
+    return e;
+  }).concat([{text:'demo site: '+DEMO,href:'https://'+DEMO+'/'}]);
+};
 })(window.Phosphor);

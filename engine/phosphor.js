@@ -1799,17 +1799,58 @@ PH.runLater=function(files,def,a,raw,w){
     try{f(a,raw,w)}catch(e){console.error(e);typeLine(name+': core dumped','err')}
   });
 };
+/* ---------- what is kept in this browser, by whom ----------
+   Everything the terminal keeps is under phosphor-9/ in localStorage. The settings (SETKEYS) are the terminal's, for every
+   machine. A key that starts with a machine's id (v7/files, apple2/disk) is that machine's; any other key a machine reads
+   or writes (a game's save, rogue/scores) is noted in a list of that machine's own (id/keys), so the power button's reset
+   can clear exactly one machine's things, or every machine's. */
+var SETKEYS=['fill','effects','teletype','sound'],MID=PH.machine||'terminal',IKEY=MID+'/keys',IDX=null,RESETTING=false;
+function keyOwner(k){var f=String(k).split('/')[0];return has(PH.catalog,f)||f==='terminal'?f:null}
+function keyList(id){ /* the keys noted as machine id's */
+  var s=null;try{s=JSON.parse(localStorage.getItem('phosphor-9/'+id+'/keys'))}catch(e){}
+  return Array.isArray(s)?s.filter(function(x){return typeof x==='string'}):[];
+}
+function noteKey(k){
+  k=String(k);
+  if(SETKEYS.indexOf(k)>=0||keyOwner(k))return;
+  if(!IDX)IDX=new Set(keyList(MID));
+  if(IDX.has(k))return;
+  IDX.add(k);
+  try{localStorage.setItem('phosphor-9/'+IKEY,JSON.stringify(Array.from(IDX)))}catch(e){}
+}
+function storedKeys(){ /* every key the terminal has in this browser, without the phosphor-9/ */
+  var L=[];
+  try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf('phosphor-9/')===0)L.push(k.slice(11))}}catch(e){}
+  return L;
+}
+function resetKeys(all,settings){ /* what a reset clears: this machine's things or every machine's, and the settings if asked */
+  var d=location.pathname.replace(/[^\/]*$/,''),suf=d==='/'?'':':'+d,mine=new Set(keyList(MID));
+  return storedKeys().filter(function(k){
+    if(SETKEYS.indexOf(k)>=0)return settings;
+    var m=k.match(/^[^\/]+\/(?:files|damage)(:.*)?$/);
+    if(m&&(m[1]||'')!==suf)return false; /* another site's files on the same host, in another folder */
+    if(all)return true;
+    var o=keyOwner(k);
+    return o?o===MID:mine.has(k);
+  });
+}
+function resetStore(all,settings){
+  resetKeys(all,settings).forEach(function(k){try{localStorage.removeItem('phosphor-9/'+k)}catch(e){}});
+  RESETTING=true;KEEP=false; /* and nothing is saved again on the way out */
+}
 var GONE=Symbol('HOME unset'),ENV={PATH:':/bin:/usr/bin',TERM:'p9',[GONE]:false},CSHV=Object.create(null),CSHW=Object.create(null); /* CSHV: csh's own variables, from set */
 Object.assign(PH,{ /* what commands and machine hooks may use */
   profile:PROFILE,st:ST,cmds:CMDS,man:MAN,paths:PATHS,help:function(){return HELP.slice()},own:function(n){return has(OWN,n)},
   hist:function(){return hist.slice()},setHist:function(L){hist=L.slice(-HMAX);hi=hist.length}, /* a shell's history -c, -d or -s */
   setPrompt:function(f){promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,bashOpts:bashOpts,failed:failed,shvars:CSHV,shwords:CSHW,
-  /* what a game keeps between visits, in this browser only; false or null when the browser refuses */
-  saved:function(k){try{return JSON.parse(localStorage.getItem('phosphor-9/'+k))}catch(e){return null}},
+  /* what a game keeps between visits, in this browser only; false or null when the browser refuses. Each key a machine
+     reads or writes is noted as that machine's (noteKey), so the power button's reset can clear it */
+  saved:function(k){var v;try{v=JSON.parse(localStorage.getItem('phosphor-9/'+k))}catch(e){return null}if(v!==null)noteKey(k);return v},
   save:function(k,v){
+    if(RESETTING)return false; /* the reset has cleared the storage: nothing goes back before the reboot */
     try{
       if(v===null)localStorage.removeItem('phosphor-9/'+k);
-      else localStorage.setItem('phosphor-9/'+k,JSON.stringify(v));
+      else{localStorage.setItem('phosphor-9/'+k,JSON.stringify(v));noteKey(k)}
       return true;
     }catch(e){return false}
   },
@@ -1840,6 +1881,40 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     window.dispatchEvent(new Event('resize')); /* the glass changed size: everything re-fits */
     return on;
   },
+  /* the terminal's own pages, as the help, mail and source commands print them and SET-UP shows them */
+  helpLines:function(){
+    var H=HELP.slice(),man=has(CMDS,'man'),split=!PROFILE.noUnix; /* the other machines' help is all the terminal's */
+    H.sort(function(a,b){return a[0].toLowerCase()<b[0].toLowerCase()?-1:1}); /* alphabetical */
+    function rows(L){return L.map(function(h){return ['  '+h[0].padEnd(13)+' '+h[1],'',{hang:16}]})} /* wraps under its description */
+    var own=H.filter(function(h){return split&&has(OWN,h[0])});
+    return ['commands:'].concat(rows(H.filter(function(h){return own.indexOf(h)<0})),
+      own.length?['',"the terminal's, not the machine's:"]:[],rows(own),
+      man?['',['man name for details, or name '+(PROFILE.bash?'--help':'-h')+'.','dim']]:[]);
+  },
+  mailLines:function(){ /* the letter is the whole == mail == section; the engine only adds the From line */
+    if(!PROFILE.mail.length)return ['No mail.'];
+    var sent=new Date(ST.login.getTime()-36e5*3);
+    return ['From '+ST.owner+' '+ctime(sent)+' '+sent.getFullYear(),''].concat(PROFILE.mail);
+  },
+  sourceLines:function(){
+    var url=PROFILE.source||PH.upstream;
+    return ['this terminal is free software (gnu agpl v3 or later).','the source is at:',[url,'',{href:url}]]
+      .concat(PROFILE.live?[]:[['you will need a modem from the future.','dim']]); /* not on a machine of today (Debian), which has the network it needs */
+  },
+  /* What SET-UP's CONNECT offers: the machines "machines:" allows, oldest first, each {id, name, year, current}. A machine or
+     site file may set Phosphor.connectOffer = function(list){ ... return list } to change it: add, drop or reorder entries,
+     give one a note (shown after its year) or its own go() (what choosing it does; the usual one reloads this page with
+     ?machine=id), or add lines that are not machines, {text, href}, shown dim (a link when href is set). */
+  connectList:function(){
+    var L=PH.allowed.map(function(id){var m=PH.catalog[id]||{};return {id:id,name:m.name||'',year:m.year||'',current:id===PH.machine}});
+    if(typeof PH.connectOffer==='function'){
+      try{var r=PH.connectOffer(L.slice());if(Array.isArray(r))L=r}
+      catch(e){console.error(e)}
+    }
+    return L.filter(function(x){return x&&typeof x==='object'});
+  },
+  connectTo:function(id){var q=new URLSearchParams(location.search);q.set('machine',id);location.search=q.toString()}, /* a cold start on that machine */
+  reboot:function(){location.reload()}, /* the power button's quick press: a reload, which keeps what is saved */
   columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
   dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},cshKid:cshKid,cshKids:function(){return CSHKID},capture:function(cmd,input,then){capture(cmd,then,input)}, /* in a step: cmd run as a child, reading input (lines, or nothing), then(the lines it printed) */
   limit:function(ms,cmd,then){limit(ms,cmd,then)}, /* in a step: cmd run as a process of its own, stopped if it is still going after ms (coreutils' timeout): then(timedOut) */symlink:symlink,
@@ -1870,7 +1945,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   subshell:function(){return SUB>0},subExit:function(a){if(!SUBSH||SUB!==SUBSH)return false;STATUS=a[0]===undefined?PREV:(parseInt(a[0],10)||0)&255;LOOP='exit';return true}, /* exit in ( ): that process ends */forked:forked,pidNow:function(){var p=PIDNOW;PIDNOW=null;return p},source:function(){return SOURCE},vars:function(t){return unguard(varsIn(t))},unguard:unguard,moved:moved,
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
-  sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;return true},
+  sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
   find:find,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,longRow:longRow,
   root:ROOT,fileDate:FD,systemDate:SD,
   ctime:ctime,dateLine:dateLine,short:short,now:now,p2:p2,tz:tz,row:row,manPage:manPage,fill:PROFILE.fill,
@@ -1953,6 +2028,7 @@ PH.wreck={on:!!PROFILE.destroy,boot:null,disk:null,lost:null,ctrl:null,mounts:[]
 if(PH.saved('fill'))document.documentElement.classList.add('fill');
 TELE.on=TELE.ok&&PH.saved('teletype')===true;
 var fxSaved=PH.saved('effects');FX.mode=/^(auto|full|lite)$/.test(fxSaved)?fxSaved:PROFILE.effects;fxApply();
+var sndSaved=PH.saved('sound');if(typeof sndSaved==='boolean')SND.clicks=sndSaved;
 PH.hooks.forEach(function(fn){
   try{fn(PH)}catch(e){PROFILE.problems.push('machine setup failed: '+e.message)}
 });
@@ -2020,7 +2096,7 @@ if(OWNED&&OWNER!==ST.user)(function(){
 if(ATTRS)(function mark(d){Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'){if(n!==d)mark(n)}else if(!n.dev)n.ro=true})})(ROOT); /* every file on the disk is read-only (ATTRIB +R) */
 var KEEP=PROFILE.persist!==false&&!(CAT&&CAT.saves==='own'),FKEY=(PH.machine||'terminal')+'/files'+(function(){
     var d=location.pathname.replace(/[^\/]*$/,'');return d==='/'?'':':'+d; /* sites sharing one host keep apart by their folder */
-  })(),BUDGET=262144,
+  })(),BUDGET=393216,
   BASE=null,LAST=null,OUT=new Set(),ORIG=new Map(),FIELDS=['type','owner','mode','bin','size','ro','hidden','user','del','group','store'];
 WKEY=PROFILE.destroy?FKEY.replace('/files','/damage'):null;
 var PROGS=PROFILE.destroy?new Set(Object.keys(PATHS).filter(function(c){var n=find(PATHS[c]+'/'+c,true);return !!n&&n.type==='f'})):null; /* the programs with a file of their own at the start */
@@ -5687,7 +5763,10 @@ function kbInput(composing){
   if(grew)strike(v.slice(-1));
   setBuf(v);
 }
-kb.addEventListener('input',function(e){SAFE_SPENT=SAFE_MS=0;kbInput(e.isComposing)});
+kb.addEventListener('input',function(e){
+  if(SU){kb.value=KEYS?fed:buf;return} /* SET-UP is up: nothing reaches the machine */
+  SAFE_SPENT=SAFE_MS=0;kbInput(e.isComposing);
+});
 document.addEventListener('keydown',function(){SAFE_SPENT=SAFE_MS=0},true); /* and so has each key (vi's, ed's lines) */
 function strike(k){if(TELE.on)ttStrike(k);else click(k==='Backspace'?.556:.667)} /* the sound of a key typed at the prompt */
 kb.addEventListener('compositionend',function(){if(KEYS)feedKb(true);else if(TELE.on)kbInput(false)});
@@ -5809,6 +5888,7 @@ function inTerm(t){ /* the terminal has the keyboard: its input, or nothing in p
   return t===kb||t===document.body||t===document.documentElement||!!(t&&t.closest&&t.closest('#screen')&&!t.closest('a,button,input,select,textarea'));
 }
 document.addEventListener('keydown',function(e){
+  if(e.target&&e.target.closest&&e.target.closest('.controls,#softkeys'))return; /* the monitor's own buttons keep their keys */
   keyed=null;
   if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(ESCED||!inTerm(e.target))){ESCED=false;return} /* Escape then Tab (or Shift-Tab): the browser moves focus on, or back */
   if(!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key))ESCED=e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.metaKey;
@@ -5846,34 +5926,425 @@ document.addEventListener('keydown',function(e){
   if(!coarse)kb.focus({preventScroll:true});
 });
 
-/* a phone has no escape or control keys, and vi and DOS need them: a small row of them on the glass */
-if(coarse){
-  var soft=document.createElement('div');soft.id='softkeys';soft.setAttribute('aria-label','Keys a phone does not have');
-  [['esc','Escape'],['^C','c'],['^D','d'],['^Z','z'],['tab','Tab']].forEach(function(b){
-    var t=document.createElement('button');t.type='button';t.textContent=b[0];
-    t.addEventListener('click',function(e){
-      e.stopPropagation();
-      var named=b[1].length>1;
-      if(KEYS){if(!(b[1]==='z'&&tstp()))KEYS(named?b[1]:'C-'+b[1])}
-      else if(!named)ctrlKey({key:b[1],preventDefault:function(){}});
-      else if(b[1]==='Tab')tabKey();
-      else escKey();
-      kb.focus({preventScroll:true});
-    });
-    soft.appendChild(t);
+/* a phone has no escape or control keys, and vi and DOS need them: a small row of them on the glass. Where the bezel's
+   controls are out of sight (a phone, a narrow window) the row also has SET-UP and the power button (.sys) */
+var soft=document.createElement('div');soft.id='softkeys';soft.setAttribute('aria-label','Keys a phone does not have');
+if(coarse)[['esc','Escape'],['^C','c'],['^D','d'],['^Z','z'],['tab','Tab']].forEach(function(b){
+  var t=document.createElement('button');t.type='button';t.textContent=b[0];
+  if(b[1]==='Escape')t.className='esc';
+  t.addEventListener('click',function(e){
+    e.stopPropagation();
+    if(SU){if(b[1]==='Escape')suEscape();return} /* SET-UP is up: only esc means anything */
+    var named=b[1].length>1;
+    if(KEYS){if(!(b[1]==='z'&&tstp()))KEYS(named?b[1]:'C-'+b[1])}
+    else if(!named)ctrlKey({key:b[1],preventDefault:function(){}});
+    else if(b[1]==='Tab')tabKey();
+    else escKey();
+    kb.focus({preventScroll:true});
   });
-  $('#screen').appendChild(soft);
+  soft.appendChild(t);
+});
+$('#screen').appendChild(soft);
+
+/* ---------- the monitor's controls: SET-UP, the power lamp and the power button ----------
+   On the bezel beside the badge; on a phone, where the bezel is too narrow for them, in the soft-key row instead
+   (engine/phosphor.css shows one or the other). They come first in the page's order, so Escape then Tab reaches them. */
+var PWRSVG='<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">'+
+  '<path d="M12 3v8"/><path d="M7.1 6.2a7.5 7.5 0 1 0 9.8 0"/></svg>'; /* the power symbol, drawn: not every font has it */
+function ctlButton(text,cls,label){
+  var b=document.createElement('button');b.type='button';b.className=cls;b.setAttribute('aria-label',label);
+  if(text)b.textContent=text;else b.innerHTML=PWRSVG;
+  return b;
 }
+var SUKEYS=[],PWR=[],LED=null; /* the SET-UP buttons and power buttons, bezel and soft-key row */
+(function(){
+  var bz=$('#bezel'),ctl=document.createElement('div');ctl.className='controls';
+  var sb=ctlButton('SET-UP','setupkey','SET-UP: the terminal\'s settings and pages'),
+    pb=ctlButton('','power','Power: press to restart this machine, hold for the reset menu');
+  LED=document.createElement('span');LED.className='led';LED.setAttribute('aria-hidden','true');
+  ctl.appendChild(sb);ctl.appendChild(LED);ctl.appendChild(pb);
+  if(bz)bz.insertBefore(ctl,bz.firstChild);
+  var ss=ctlButton('SET-UP','sys setupkey','SET-UP: the terminal\'s settings and pages'),
+    ps=ctlButton('','sys power','Power: press to restart this machine, hold for the reset menu');
+  soft.appendChild(ss);soft.appendChild(ps);
+  SUKEYS=[sb,ss];PWR=[pb,ps];
+  SUKEYS.forEach(function(b){
+    b.setAttribute('aria-haspopup','dialog');b.setAttribute('aria-expanded','false');
+    b.addEventListener('click',function(e){e.stopPropagation();if(SU)suClose();else suOpen()});
+  });
+  PWR.forEach(powerButton);
+  if(kb&&$('#stage'))document.body.insertBefore(kb,$('#stage')); /* the input first, then the controls: Escape and Tab go from one to the other */
+})();
+
+/* ---------- the power button: a quick press restarts the machine, a hold (HOLDMS) opens the reset menu ---------- */
+var HOLDMS=1500,PRESSED=0; /* PRESSED: when a press was last handled by pointer or key, so the click that follows it is not taken again */
+function powerButton(b){
+  var t=null,on=false;
+  function down(){
+    if(on)return;on=true;
+    b.classList.add('hold');if(LED)LED.classList.add('hold');
+    t=setTimeout(function(){t=null;end();suReset()},HOLDMS);
+  }
+  function end(){on=false;b.classList.remove('hold');if(LED)LED.classList.remove('hold')}
+  function up(go){
+    if(!on)return;
+    PRESSED=Date.now();
+    var quick=t!==null;clearTimeout(t);t=null;end();
+    if(quick&&go)powerCycle();
+  }
+  b.addEventListener('pointerdown',function(e){if(e.button)return;e.stopPropagation();try{b.setPointerCapture(e.pointerId)}catch(x){}down()});
+  b.addEventListener('pointerup',function(e){e.stopPropagation();up(true)});
+  b.addEventListener('pointercancel',function(){up(false)});
+  b.addEventListener('lostpointercapture',function(){up(false)});
+  b.addEventListener('contextmenu',function(e){e.preventDefault()}); /* a long touch is the hold, not the browser's menu */
+  b.addEventListener('keydown',function(e){
+    if(e.key!=='Enter'&&e.key!==' ')return;
+    e.preventDefault();e.stopPropagation();
+    if(!e.repeat)down();
+  });
+  b.addEventListener('keyup',function(e){if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();e.stopPropagation();up(true)});
+  b.addEventListener('blur',function(){up(false)});
+  b.addEventListener('click',function(e){ /* a click no pointer or key made (a screen reader's): a quick press */
+    e.stopPropagation();
+    if(Date.now()-PRESSED<600||e.detail)return;
+    powerCycle();
+  });
+}
+function powerCycle(){ /* the picture collapses, the lamp goes out, and the machine starts again as a reload would */
+  if(SU)suClose(true);
+  term.classList.remove('idle');
+  $('#crt').classList.add('off');
+  if(LED)LED.classList.add('out');
+  announce('Power off. Restarting.');
+  setTimeout(function(){PH.reboot()},calm.matches?100:750);
+}
+
+/* ---------- SET-UP: the terminal's own screen, drawn on the glass over the machine's ----------
+   The settings (Fill, Sound, Effects, and Teletype where the site offers it on this machine) and eight labelled keys
+   along the bottom: f1 HELP, f2 CONNECT, f3 ABOUT, f4 MAIL, f5 SOURCE, f6 and f7 the site's own == command: == pages
+   (f7 is MORE when there are more than two), f8 DEFAULTS. While it is up the machine gets no keys at all, and it goes on
+   exactly where it was once SET-UP closes. The same screen, without the keys, is the power button's reset menu. */
+var SU=null; /* while it is up: {el, body, hint, keys, mode: 'main' | 'page' | 'connect' | 'reset', ...} */
+var ROMV=(function(){ /* the ROM version the self-test shows, if the machine's has one */
+  var L=(PROFILE.raw.banner||[]).concat((PROFILE.sec.banner||[]).map(function(l){return lineOf(l)[0]}));
+  for(var i=0;i<L.length;i++){var m=String(L[i]).match(/\bROM\s+(V\s*[\d.]+)/i);if(m)return m[1].toUpperCase()}
+  return 'V1.07';
+})();
+function suSettings(){ /* the rows: label, hotkey, values, what is in use, what it is */
+  var R=[
+    {k:'fill',name:'Fill',key:'f',vals:['on','off'],now:function(){return PH.fillGlass()?'on':'off'},set:function(v){PH.fillGlass(v==='on')},what:'bigger screen'},
+    {k:'sound',name:'Sound',key:'s',vals:['on','off'],now:function(){return SND.clicks?'on':'off'},
+      set:function(v){if(!PH.sound(v==='on'))suSay('no sound hardware detected.')},what:'keyclicks'},
+    {k:'effects',name:'Effects',key:'e',vals:['auto','full','lite'],now:function(){return FX.mode},set:function(v){PH.effects(v)},
+      what:function(){var x=PH.effects();return 'tube effects'+(x.mode==='auto'?' (now '+(x.lite?'lite':'full')+')':'')}}
+  ];
+  if(TELE.ok)R.push({k:'teletype',name:'Teletype',key:'t',vals:['on','off'],now:function(){return TELE.on?'on':'off'},
+    set:function(v){PH.teletypeMode(v==='on')},what:'Model 33 on this machine'});
+  return R;
+}
+function suPages(){ /* the site's own text commands that help lists: f6 and f7 */
+  return PROFILE.commands.filter(function(c){return c.site&&c.help&&has(CMDS,c.names[0])});
+}
+function suLabels(){ /* the eight keys: [label, what it does, available] */
+  var P6=suPages(),more=P6.length>2,off=SU.more%Math.max(1,P6.length),C=PH.connectList();
+  var pg=function(c){return [c.names[0].toUpperCase(),function(){suPage(c.names[0].toUpperCase(),c.body)},true]};
+  var L=[
+    ['HELP',function(){suPage('HELP',PH.helpLines())},true],
+    ['CONNECT',suConnect,C.some(function(x){return x.id&&!x.current})],
+    ['ABOUT',function(){suPage('ABOUT',PROFILE.about)},PROFILE.about.length>0],
+    ['MAIL',function(){suPage('MAIL',PH.mailLines())},true],
+    ['SOURCE',function(){suPage('SOURCE',PH.sourceLines())},true]
+  ];
+  if(more)L.push(pg(P6[off]),['MORE',function(){SU.more=(SU.more+1)%P6.length;suPage(P6[SU.more].names[0].toUpperCase(),P6[SU.more].body)},true]);
+  else L.push(P6[0]?pg(P6[0]):['',null,false],P6[1]?pg(P6[1]):['',null,false]);
+  L.push(['DEFAULTS',suDefaults,true]);
+  return L;
+}
+function suEl(tag,cls,text){var d=document.createElement(tag);if(cls)d.className=cls;if(text!=null)d.textContent=text;return d}
+function suLine(l,c){ /* one line of a page, as the glass shows it: links, struck text, gaps and colours, without the typing */
+  var x=lineOf(l),t=PROFILE.up(String(x[0])),o=x[2]||{},d=suEl('div','line'+(x[1]?' '+x[1]:'')+(o.row?' row':'')),host=d,at;
+  if(o.indent||o.hang){d.style.paddingLeft=((o.indent||0)+(o.hang||0))+'ch';if(o.hang)d.style.textIndent=(-o.hang)+'ch'}
+  if(o.href){host=suEl('a');host.href=o.href;if(!/^mailto:/i.test(o.href)){host.target='_blank';host.rel='noopener'}d.appendChild(host)}
+  at=host;
+  for(var i=0;i<t.length;i++){
+    var ch=t.charAt(i);
+    if(ch==='\u0001'){var s=suEl('s');host.appendChild(s);at=s;continue}
+    if(ch==='\u0002'){at=host;continue}
+    if(ch==='\u0003'){
+      var j=t.indexOf('\u0004',i+1);if(j<0)j=t.length;
+      var g=suEl('span','gap');g.dataset.n=j-i-1;g.dataset.f=t.charAt(i+1)||' ';g.dataset.w=t.replace(/[\u0001-\u0005]/g,'').length;
+      host.appendChild(g);squeeze(g,c);at=host;i=j;continue;
+    }
+    if(ch==='\u0005'){var k=t.charAt(++i).toLowerCase();if(/^[0-9a-f]$/.test(k)){var ks=suEl('span','k'+k);host.appendChild(ks);at=ks}else at=host;continue}
+    if(at.lastChild&&at.lastChild.nodeType===3)at.lastChild.data+=ch;else at.appendChild(document.createTextNode(ch));
+  }
+  return d;
+}
+function suCols(){ /* characters across SET-UP's body */
+  var b=SU.body,cw=charBox(b).width/10;
+  return cw>0?Math.floor(b.clientWidth/cw+.01):999;
+}
+function suSay(t){ /* a word on the hint line, until the next key; and to a screen reader */
+  if(!SU)return;
+  SU.hint.textContent='  '+t;SU.said=true;
+  announce(t);
+}
+function suHint(){
+  if(!SU)return;
+  SU.said=false;
+  SU.hint.textContent='  '+({main:'Up/Down move   Left/Right change   Escape leaves',page:'Up/Down scroll   Escape goes back',
+    connect:'Up/Down choose   Enter connects   Escape goes back',reset:'Up/Down choose   Enter confirms   Escape cancels'})[SU.mode];
+}
+function suOpen(){
+  if(SU)return;
+  var el=suEl('div');el.id='setup';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label','SET-UP');el.tabIndex=-1;
+  var head=suEl('div','line rev su-head'),conn=suEl('div','line su-conn'),body=suEl('div','su-body'),hint=suEl('div','line dim su-hint'),keys=suEl('div','su-keys');
+  var left=suEl('span','',' PHOSPHOR-9'); /* a narrow glass leaves out VIDEO TERMINAL and the ROM (engine/phosphor.css) */
+  left.appendChild(suEl('span','su-long',' VIDEO TERMINAL'));left.appendChild(document.createTextNode('  '));left.appendChild(suEl('span','su-title','SET-UP'));
+  head.appendChild(left);head.appendChild(suEl('span','su-rom','ROM '+ROMV+' '));
+  var nm=CAT&&CAT.name||ST.hostname,mach=suEl('span','su-mach');
+  mach.appendChild(suEl('b','',nm));mach.appendChild(document.createTextNode('\u00a0\u00a0('+PROFILE.year+')')); /* the name and its year wrap as one, before the name */
+  conn.appendChild(document.createTextNode(' Connected to: '));conn.appendChild(mach);
+  [head,conn,body,hint,keys].forEach(function(x){el.appendChild(x)});
+  el.addEventListener('click',function(e){e.stopPropagation()}); /* clicks on SET-UP stay in it (the glass would hand the keyboard back to the machine) */
+  var crt=$('#crt');
+  SU={el:el,body:body,hint:hint,keys:keys,head:head,mode:'main',sel:0,more:0,off:crt.classList.contains('off')};
+  crt.classList.remove('off'); /* a machine that has shut down: the picture comes back for SET-UP, and goes again after */
+  crt.appendChild(el);
+  term.setAttribute('aria-hidden','true');
+  document.documentElement.classList.add('setup');
+  SUKEYS.forEach(function(b){b.setAttribute('aria-expanded','true')});
+  suMain();
+  el.focus({preventScroll:true});
+  suFocus();
+  var S=suSettings();
+  announce('SET-UP. '+S.map(function(r){return r.name+' '+r.now()}).join(', ')+'. Up and down move, left and right change, F1 to F8 the keys along the bottom, Escape leaves.');
+}
+function suClose(quiet){
+  if(!SU)return;
+  if(SU.off)$('#crt').classList.add('off');
+  SU.el.remove();SU=null;
+  term.removeAttribute('aria-hidden');
+  document.documentElement.classList.remove('setup');
+  SUKEYS.forEach(function(b){b.setAttribute('aria-expanded','false')});
+  if(!quiet)announce('SET-UP closed.');
+  if(!coarse)kb.focus({preventScroll:true});
+}
+function suKeys(){ /* the labelled keys along the bottom */
+  var K=SU.keys;K.textContent='';
+  if(SU.mode==='reset'){K.hidden=true;return}
+  K.hidden=false;
+  SU.labels=suLabels();
+  SU.labels.forEach(function(L,i){
+    var b=suEl('button','su-key'+(SU.on===L[0]&&L[0]?' on':''));b.type='button';
+    b.appendChild(suEl('span','su-fn','f'+(i+1)));b.appendChild(suEl('span','su-lab',L[0]||'\u00a0'));
+    b.setAttribute('aria-label','F'+(i+1)+(L[0]?' '+L[0].toLowerCase():' (none)'));
+    if(!L[2])b.disabled=true;
+    b.addEventListener('click',function(){suPress(i)});
+    K.appendChild(b);
+  });
+}
+function suPress(i){
+  var L=SU&&SU.labels&&SU.labels[i];
+  if(!L||!L[2]||!L[1])return;
+  L[1]();
+}
+function suMain(){ /* the settings */
+  SU.mode='main';SU.on=null;SU.confirm=false;
+  SU.head.querySelector('.su-title').textContent='SET-UP';
+  var B=SU.body;B.textContent='';B.scrollTop=0;
+  B.appendChild(suEl('div','line',''));
+  SU.rows=suSettings();
+  SU.sel=Math.min(SU.sel,SU.rows.length-1);
+  SU.rows.forEach(function(r,i){
+    var b=suEl('button','line su-item');b.type='button';
+    b.addEventListener('click',function(e){
+      SU.sel=i;
+      var v=e.target.closest&&e.target.closest('[data-v]');
+      if(v)suSet(r,v.dataset.v);else suChange(r,1);
+    });
+    B.appendChild(b);
+  });
+  suRows();suKeys();suHint();
+}
+function suRows(){ /* each row as it stands: the value in use in brackets, the selected row in reverse */
+  var B=SU.body.querySelectorAll('.su-item');
+  SU.rows.forEach(function(r,i){
+    var b=B[i],now=r.now(),what=typeof r.what==='function'?r.what():r.what;b.textContent='';
+    var lab=suEl('span','su-name'+(i===SU.sel?' rev':''));
+    lab.appendChild(document.createTextNode(' '));lab.appendChild(suEl('u','',r.name.charAt(0)));lab.appendChild(document.createTextNode(r.name.slice(1).padEnd(11)));
+    r.vals.forEach(function(v){
+      var c=v.length<3?' '+v+' ':v; /* [ ON ] [OFF] [AUTO]: the one in use in capitals, in brackets */
+      var o=suEl('span','su-val','');o.dataset.v=v;o.textContent=v===now?'['+c.toUpperCase()+']':' '+c+' ';
+      lab.appendChild(o);lab.appendChild(document.createTextNode(' '));
+    });
+    b.appendChild(lab);
+    b.appendChild(suEl('span','su-what','  '+what));
+    b.setAttribute('aria-label',r.name+': '+now+'. '+what);
+    b.classList.toggle('sel',i===SU.sel);
+  });
+}
+function suFocus(){ /* the keyboard's focus follows the selected row, so a screen reader reads it */
+  if(!SU)return;
+  var B=SU.body.querySelectorAll('.su-item,.su-pick'),b=B[SU.sel];
+  if(b)b.focus({preventScroll:false});else SU.el.focus({preventScroll:true});
+}
+function suChange(r,d){var i=r.vals.indexOf(r.now());suSet(r,r.vals[(i+d+r.vals.length)%r.vals.length])}
+function suSet(r,v){
+  if(SU.confirm)suHint();
+  SU.confirm=false;
+  if(v!==r.now())r.set(v);
+  if(!SU)return;
+  suRows();suFocus();
+  if(!SU.said)announce(r.name+' '+r.now());
+}
+function suDefaults(){ /* f8: the settings back to the site's own, after a one-line question */
+  if(SU.mode!=='main')suMain();
+  SU.confirm=true;
+  var h=SU.hint;h.textContent='  Settings back to their defaults? ';
+  [['Y','yes'],['N','no']].forEach(function(x){
+    var b=suEl('button','su-yn','['+x[0]+']');b.type='button';b.setAttribute('aria-label',x[1]);
+    b.addEventListener('click',function(){suYes(x[0]==='Y')});
+    h.appendChild(b);h.appendChild(document.createTextNode(' '));
+  });
+  announce('Settings back to their defaults? Y or N.');
+}
+function suYes(y){
+  if(!SU||!SU.confirm)return;
+  SU.confirm=false;
+  if(!y){suHint();suFocus();return}
+  PH.fillGlass(false);PH.effects(PROFILE.effects);
+  if(SND.clicks!==PROFILE.sound)PH.sound(PROFILE.sound);
+  if(TELE.ok&&TELE.on)PH.teletypeMode(false);
+  SETKEYS.forEach(function(k){PH.save(k,null)});
+  if(!SU)return;
+  suRows();suFocus();suSay('Settings back to their defaults.');
+}
+function suPage(title,lines){ /* a page of text in the body: HELP, ABOUT, MAIL, SOURCE and the site's own */
+  SU.mode='page';SU.on=title;SU.confirm=false;
+  SU.head.querySelector('.su-title').textContent='SET-UP  '+title;
+  var B=SU.body;B.textContent='';B.scrollTop=0;
+  var c=suCols();
+  (lines.length?lines:['(nothing here.)']).forEach(function(l){B.appendChild(suLine(l,c))});
+  suKeys();suHint();
+  SU.el.focus({preventScroll:true});
+  announce(title+'. '+lines.map(function(l){return plain(lineOf(l)[0])}).filter(function(x){return x.trim()}).join(' / '));
+}
+function suConnect(){ /* f2: the machines on the line; the one chosen boots from cold */
+  SU.mode='connect';SU.on='CONNECT';SU.confirm=false;
+  SU.head.querySelector('.su-title').textContent='SET-UP  CONNECT';
+  var B=SU.body;B.textContent='';B.scrollTop=0;
+  B.appendChild(suEl('div','line','machines on the line:'));
+  var L=PH.connectList(),picks=[];
+  L.forEach(function(x){
+    if(!x.id){B.appendChild(suLine([String(x.text||''),'dim',x.href?{href:x.href}:{}],suCols()));return}
+    var b=suEl('button','line su-pick');b.type='button';
+    var t=(x.current?'* ':'  ')+String(x.id).padEnd(8)+' '+(x.name||'')+(x.year?' ('+x.year+')':'')+(x.note?'  '+x.note:'');
+    b.textContent=t;b.style.paddingLeft='11ch';b.style.textIndent='-11ch';
+    b.setAttribute('aria-label',(x.name||x.id)+(x.year?', '+x.year:'')+(x.note?', '+x.note:'')+(x.current?', connected now':''));
+    var n=picks.length;
+    b.addEventListener('click',function(){SU.sel=n;suPicks();suGo(x)});
+    picks.push(x);B.appendChild(b);
+  });
+  SU.picks=picks;
+  SU.sel=Math.max(0,picks.findIndex(function(x){return x.current}));
+  suPicks();suKeys();suHint();suFocus();
+  announce('Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.');
+}
+function suPicks(){var B=SU.body.querySelectorAll('.su-pick');for(var i=0;i<B.length;i++)B[i].classList.toggle('sel',i===SU.sel)}
+function suGo(x){
+  if(x.current){suSay('already on '+x.id+'.');return}
+  suSay('connecting to '+x.id+'...');
+  setTimeout(function(){
+    if(typeof x.go==='function')x.go();else PH.connectTo(x.id);
+  },600);
+}
+function suReset(){ /* the power button held: what to put back as it came */
+  if(!SU)suOpen();
+  SU.mode='reset';SU.on=null;SU.confirm=false;
+  SU.head.querySelector('.su-title').textContent='RESET';
+  SU.el.setAttribute('aria-label','Reset');
+  var B=SU.body;B.textContent='';B.scrollTop=0;
+  var box=suEl('div','su-box');
+  ['Reset to factory condition?','',
+   'This puts the machine back as it came: your files, its disks and any damage are erased. Fill, sound and effects are kept, unless you choose otherwise.',''
+  ].forEach(function(t){box.appendChild(suEl('div','line',t))});
+  var O=[['This machine',false,false],['This machine and the settings',false,true],['All machines',true,false],['All machines and the settings',true,true],['Cancel']];
+  SU.picks=O;
+  O.forEach(function(o,i){
+    var b=suEl('button','line su-pick','[ '+o[0]+' ]');b.type='button';
+    b.addEventListener('click',function(){SU.sel=i;suPicks();suResetGo(o)});
+    box.appendChild(b);
+  });
+  B.appendChild(box);
+  SU.sel=O.length-1; /* Cancel, until another is chosen */
+  suPicks();suKeys();suHint();suFocus();
+  announce('Reset to factory condition? This machine; this machine and the settings; all machines; all machines and the settings; or Cancel. Up and down choose, Enter confirms, Escape cancels.');
+}
+function suResetGo(o){
+  if(o.length<2){suClose();return}
+  resetStore(o[1],o[2]);
+  suSay('Reset. Restarting.');
+  powerCycle();
+}
+function suEscape(){
+  if(!SU)return;
+  if(SU.confirm){suYes(false);return}
+  if(SU.mode==='page'||SU.mode==='connect'){suMain();suFocus();return}
+  suClose();
+}
+/* SET-UP's keys, ahead of everything else in the page: the machine and its programs see none of them */
+window.addEventListener('keydown',function(e){
+  if(!SU)return;
+  var t=e.target,k=e.key;
+  if(t&&t.closest&&!t.closest('#setup')&&t.closest('button'))return; /* the bezel's own buttons keep their keys */
+  e.stopPropagation();
+  if(e.ctrlKey||e.metaKey||e.altKey)return; /* the browser's own shortcuts */
+  if(k==='Tab')return; /* moves the browser's focus through SET-UP's buttons and links, and on out of it */
+  var onBtn=t&&t.closest&&t.closest('#setup button,#setup a');
+  if(SU.said)suHint();
+  var m=/^F([1-8])$/.exec(k);
+  if(m){e.preventDefault();if(SU.mode!=='reset')suPress(+m[1]-1);return}
+  if(/^F(9|1[0-2])$/.test(k))return;
+  e.preventDefault();
+  if(k==='Escape'){suEscape();return}
+  if(SU.confirm){if(/^[yY]$/.test(k)||k==='Enter')suYes(true);else if(/^[nN]$/.test(k))suYes(false);return}
+  if((k==='Enter'||k===' ')&&onBtn&&!(onBtn.classList.contains('su-item')||onBtn.classList.contains('su-pick'))){onBtn.click();return} /* a key or a link with the focus */
+  if(SU.mode==='main'){
+    var r=SU.rows[SU.sel];
+    if(k==='ArrowUp'||k==='ArrowDown'){SU.sel=(SU.sel+(k==='ArrowUp'?-1:1)+SU.rows.length)%SU.rows.length;suRows();suFocus()}
+    else if(k==='ArrowLeft'||k==='ArrowRight')suChange(r,k==='ArrowLeft'?-1:1);
+    else if(k==='Enter'||k===' ')suChange(r,1);
+    else if(k.length===1){
+      var i=SU.rows.findIndex(function(x){return x.key===k.toLowerCase()});
+      if(i>=0){SU.sel=i;suChange(SU.rows[i],1)}
+    }
+    return;
+  }
+  if(SU.mode==='connect'||SU.mode==='reset'){
+    var n=SU.picks.length;
+    if(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'){SU.sel=(SU.sel+(k==='ArrowUp'||k==='ArrowLeft'?-1:1)+n)%n;suPicks();suFocus()}
+    else if(k==='Enter'||k===' '){if(SU.mode==='connect')suGo(SU.picks[SU.sel]);else suResetGo(SU.picks[SU.sel])}
+    else if(k==='Backspace'&&SU.mode==='connect'){suMain();suFocus()}
+    return;
+  }
+  var B=SU.body,h=B.clientHeight,lh=parseFloat(getComputedStyle(B).fontSize)*1.28||16; /* a page */
+  if(k==='ArrowUp'||k==='ArrowDown')B.scrollTop+=(k==='ArrowUp'?-1:1)*lh;
+  else if(k==='PageUp'||k==='PageDown'||k===' ')B.scrollTop+=(k==='PageUp'?-1:1)*.9*h;
+  else if(k==='Home')B.scrollTop=0;
+  else if(k==='End')B.scrollTop=B.scrollHeight;
+  else if(k==='Backspace'){suMain();suFocus()}
+},true);
 
 /* tap-to-type: focus on click (not pointerdown), refocus once if the OS bounces it */
 var lastTap=0,bounced=false;
 $('#stage').addEventListener('click',function(e){
-  if(e.target.closest('a'))return;
+  if(e.target.closest('a,button')||SU)return; /* a link, the monitor's buttons, SET-UP: they keep the keyboard */
   lastTap=Date.now();bounced=false;
   kb.focus({preventScroll:true});
 });
 kb.addEventListener('blur',function(){
-  if(!bounced&&Date.now()-lastTap<700){bounced=true;setTimeout(function(){kb.focus({preventScroll:true})},0)}
+  if(!bounced&&!SU&&Date.now()-lastTap<700){bounced=true;setTimeout(function(){kb.focus({preventScroll:true})},0)}
 });
 kb.addEventListener('focus',function(){ /* the keyboard slides in over about a third of a second, and the browser may scroll on the way */
   [60,250,500].forEach(function(t){setTimeout(fitViewport,t)});

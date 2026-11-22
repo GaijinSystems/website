@@ -9,19 +9,12 @@ P.command({names:['about'],terminal:true,help:'the owner of this machine',
     'prints what the owner of this machine wrote about it.']},
   run:function(){P.say(P.profile.about)}});
 
-/* the letter is the whole == mail == section; the engine only adds the From line */
+/* the letter is the whole == mail == section; the engine only adds the From line (mailLines) */
 P.command({names:['mail'],core:true,terminal:true,help:'read your mail',
   man:{what:'read your mail',syn:'mail',desc:[
     'prints your mail. there is usually one letter.'],bugs:[
     'there is no modem, so you cannot answer it from here.']},
-  run:function(){
-    var M=P.profile.mail;
-    if(!M.length){P.typeLine('No mail.');return}
-    var sent=new Date(P.st.login.getTime()-36e5*3);
-    P.typeLine('From '+P.st.owner+' '+P.ctime(sent)+' '+sent.getFullYear());
-    P.typeLine('');
-    P.say(M);
-  }});
+  run:function(){P.say(P.mailLines())}}); /* as SET-UP's MAIL page shows it */
 
 P.command({names:['who'],path:'/bin',
   man:{what:'who is on the system',syn:'who [ am i ]',desc:[
@@ -85,13 +78,6 @@ P.command({names:['date'],path:'/bin',
 P.command({names:['source'],core:true,terminal:true,help:'where to get this terminal',
   man:{what:'where to get this terminal',syn:'source',desc:[
     'prints where to get the source code for this terminal. it is free software: you may study, change and share it under the gnu affero general public license, version 3 or later.']},
-  run:function(){
-    var url=P.profile.source||P.upstream;
-    P.say([
-      'this terminal is free software (gnu agpl v3 or later).',
-      'the source is at:',
-      [url,'',{href:url}]
-    ].concat(P.profile.live?[]:[['you will need a modem from the future.','dim']])); /* not on a machine of today (Debian), which has the network it needs */
-  }});
+  run:function(){P.say(P.sourceLines())}}); /* as SET-UP's SOURCE page shows it */
 
 })(window.Phosphor);
