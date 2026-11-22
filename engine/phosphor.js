@@ -426,7 +426,7 @@ var CAT=PH.machine&&PH.catalog[PH.machine]; /* the machine's catalog entry; none
 /* ---------- content (parsed from every Phosphor.content block, in load order) ---------- */
 var SITE=(location.hostname||'').toLowerCase(); /* the real server this page came from ('' when opened as a file) */
 var PROFILE=(function(){
-  var P={name:'OPERATOR',email:'',speed:1,upper:true,sound:true,protected:[],guestFiles:[],homes:'/usr',loginPrompt:'login: ',rootName:'root',rootPrompt:'# ',loginFailed:'Login incorrect',lsOwner:8,lsSize:8,mailNotice:'you have mail.',notFound:'%s: not found',
+  var P={name:'OPERATOR',email:'',speed:1,upper:false,sound:true,protected:[],guestFiles:[],homes:'/usr',loginPrompt:'login: ',rootName:'root',rootPrompt:'# ',loginFailed:'Login incorrect',lsOwner:8,lsSize:8,mailNotice:'you have mail.',notFound:'%s: not found',
     cord:{turns:7,desktop:0,width:18,thickness:3.2,gap:1.8,straight:7.35,sway:2.5},
     title:'',badge:'PHOSPHOR-9',year:CAT&&CAT.year||1979,installed:'',user:'guest',hostname:'',domain:'',source:'',prompt:'$ ',
     offline:'the network is down.',off:[],machine:'',machines:'',effects:'auto',
@@ -472,7 +472,6 @@ var PROFILE=(function(){
     else if(k==='sysv')P.sysv=yes(v);                     /* System V's userland: its sh, and its tools' ways and words */
     else if(k==='login')P.noLogin=!yes(v);                /* no login: it just boots */
     else if(k==='case')P.caseless=/^(ignore|insensitive|no)$/i.test(v); /* case: ignore = FILE and file are the same */
-    else if(k==='year'){var y=parseInt(v,10);if(y>0)P.year=y}
     else if(k==='user'){if(LOGIN_NAME.test(v))P.user=v.toLowerCase()}
     else if(k==='hostname')P.hostname=v.toLowerCase();
     else if(k==='domain')P.domain=v.toLowerCase();       /* the machine's domain: its full name is hostname.domain */
