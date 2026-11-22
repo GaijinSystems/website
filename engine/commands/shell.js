@@ -166,7 +166,7 @@ P.command({names:['exit','logout'],help:'log out',
   run:function(a){
     if(P.subExit(a))return; /* ( ... exit 3 ): the subshell ends there, with that status */
     if(P.subshell())return; /* a stage of a pipeline is its own process, and only that process exits */
-    if(P.inScript()){P.status(parseInt(a[0],10)||0);P.loop('exit');return} /* exit in a script ends the script */
+    if(P.inScript()){P.status((parseInt(a[0],10)||0)&255);P.loop('exit');return} /* exit in a script ends the script; exit(2) keeps the low eight bits, so exit 256 is 0 */
     if(P.bourne.canLeave()&&P.stoppedWarn())return; /* a shell started at the terminal with stopped jobs */
     if(P.bourne.leave(a[0]===undefined?P.lastStatus():parseInt(a[0],10)||0))return; /* 4.3BSD's sh at the terminal: back to csh */
     if(P.unsu())return; /* out of su, back to who you were */

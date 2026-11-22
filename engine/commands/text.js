@@ -615,8 +615,8 @@ function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -
   if(fl.w)re=P.safeRe('(?<![A-Za-z0-9_])(?:'+re.source+')(?![A-Za-z0-9_])',re.flags); /* -w: CBRC before the pattern and CLET after it, a letter, digit or _ on neither side */
   var succ=false,dead=false;
   function scan(L,name){ /* execute(): each line; succeed() for each one that matches (or not, with -v) */
-    var tln=0,off=0,O=[];
-    for(var j=0;j<L.length;j++){
+    var tln=0,off=0,O=[],end=L.open?L.length-1:L.length; /* a last line with no newline: getc() meets EOF before its \n, and execute() returns without trying it */
+    for(var j=0;j<end;j++){
       var l=L[j];off+=l.length+1;
       if(re.test(l)===!!fl.v)continue;
       succ=true;

@@ -163,7 +163,7 @@ P.command({names:['cat'],core:true,help:'print a file',path:'/bin',
     var show=function(L){P.say(L)},o='';
     if(P.profile.bsd43){ /* 4.3BSD's cat.c: -n numbers the lines, -b only those not blank, -s squeezes blank lines to one, -v shows control
                             characters as ^X and ^? and the eighth bit as M-, -e (with -v) a $ at each line's end, -t (with -v) tabs as ^I; -u is accepted */
-      while(a.length&&/^-./.test(a[0])){o+=a[0].slice(1);a=a.slice(1)}
+      while(a.length&&/^-./.test(a[0])&&'unbsvet'.indexOf(a[0].charAt(1))>=0){o+=a[0].charAt(1);a=a.slice(1)} /* cat.c: argv[1][1] alone counts (-et is -e); a letter it does not know ends the options, and that word is a file */
       if(o){
         var b=/b/.test(o),num=b||/n/.test(o),sq=/s/.test(o),e=/e/.test(o),t=/t/.test(o),v=e||t||/v/.test(o),k=0,blank=false;
         var vis=function(l){if(!v)return l;var r='';for(var i=0;i<l.length;i++){var c=l.charCodeAt(i)&255;if(c===9&&!t){r+='\t';continue}if(c>=128){r+='M-';c-=128}r+=c<32?'^'+String.fromCharCode(c+64):c===127?'^?':String.fromCharCode(c)}return r};
