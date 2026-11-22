@@ -340,6 +340,12 @@ var PH=window.Phosphor={
     PH.command(d);
   },
   stubs:function(names,say,o){names.forEach(function(n){PH.command(Object.assign({names:[n],run:function(){say(n)}},o))})}, /* programs that are there and won't run */
+  setupKey:function(k){ /* a key of the machine's own on SET-UP's f7: {label, help, run(su)}; one with the same label is replaced */
+    if(!k||!k.label||typeof k.run!=='function')return;
+    var L=String(k.label).toUpperCase();
+    PH.setupKeys=PH.setupKeys.filter(function(x){return x.label!==L}).concat([{label:L,help:k.help||'',run:k.run}]);
+  },
+  setupKeys:[],
   start:start
 };
 
@@ -6020,10 +6026,13 @@ function powerCycle(){ /* the picture collapses, the lamp goes out, and the mach
 
 /* ---------- SET-UP: the terminal's own screen, drawn on the glass over the machine's ----------
    The settings (Fill, Sound, Effects, and Teletype where the site offers it on this machine) and eight labelled keys
-   along the bottom: f1 HELP, f2 CONNECT, f3 ABOUT, f4 MAIL, f5 SOURCE, f6 and f7 the site's own == command: == pages
-   (f7 is MORE when there are more than two), f8 DEFAULTS. While it is up the machine gets no keys at all, and it goes on
-   exactly where it was once SET-UP closes. The same screen, without the keys, is the power button's reset menu. */
-var SU=null; /* while it is up: {el, body, hint, keys, mode: 'main' | 'page' | 'connect' | 'reset', ...} */
+   along the bottom: f1 HELP, f2 CONNECT, f3 ABOUT, f4 MAIL, f5 SOURCE, f6 the site's own == command: == pages, f7 the
+   machine's own keys (Phosphor.setupKey: the owner's hands at the machine, such as a drive's diskettes or a reset button),
+   f8 DEFAULTS. f6 and f7 show the first of theirs; with several, the key then reads MORE and steps through them. While it
+   is up the machine gets no keys at all, and it goes on exactly where it was once SET-UP closes. The same screen, without
+   the keys, is the power button's reset menu. */
+var SU=null; /* while it is up: {el, body, hint, keys, mode: 'main' | 'page' | 'connect' | 'choose' | 'reset', grp: the f-key
+  (5 or 6, counted from 0) whose page or list is showing, gi: which of its items, ...} */
 var ROMV=(function(){ /* the ROM version the self-test shows, if the machine's has one */
   var L=(PROFILE.raw.banner||[]).concat((PROFILE.sec.banner||[]).map(function(l){return lineOf(l)[0]}));
   for(var i=0;i<L.length;i++){var m=String(L[i]).match(/\bROM\s+(V\s*[\d.]+)/i);if(m)return m[1].toUpperCase()}
@@ -6041,23 +6050,45 @@ function suSettings(){ /* the rows: label, hotkey, values, what is in use, what 
     set:function(v){PH.teletypeMode(v==='on')},what:'Model 33 on this machine'});
   return R;
 }
-function suPages(){ /* the site's own text commands that help lists: f6 and f7 */
+function suPages(){ /* the site's own text commands that help lists: f6 */
   return PROFILE.commands.filter(function(c){return c.site&&c.help&&has(CMDS,c.names[0])});
 }
-function suLabels(){ /* the eight keys: [label, what it does, available] */
-  var P6=suPages(),more=P6.length>2,off=SU.more%Math.max(1,P6.length),C=PH.connectList();
-  var pg=function(c){return [c.names[0].toUpperCase(),function(){suPage(c.names[0].toUpperCase(),c.body)},true]};
+function suLabels(){ /* the eight keys: [label, what it does, available, lit, one of a group (f6, f7), what it is] */
+  var P6=suPages(),K7=PH.setupKeys,C=PH.connectList();
   var L=[
-    ['HELP',function(){suPage('HELP',PH.helpLines())},true],
+    ['HELP',function(){suPage('HELP',PH.helpLines().concat(suKeyHelp()))},true],
     ['CONNECT',suConnect,C.some(function(x){return x.id&&!x.current})],
     ['ABOUT',function(){suPage('ABOUT',PROFILE.about)},PROFILE.about.length>0],
     ['MAIL',function(){suPage('MAIL',PH.mailLines())},true],
     ['SOURCE',function(){suPage('SOURCE',PH.sourceLines())},true]
   ];
-  if(more)L.push(pg(P6[off]),['MORE',function(){SU.more=(SU.more+1)%P6.length;suPage(P6[SU.more].names[0].toUpperCase(),P6[SU.more].body)},true]);
-  else L.push(P6[0]?pg(P6[0]):['',null,false],P6[1]?pg(P6[1]):['',null,false]);
-  L.push(['DEFAULTS',suDefaults,true]);
+  L.forEach(function(x){x[3]=SU.on===x[0]});
+  L.push(suGroup(5,P6.map(function(c){return {label:c.names[0].toUpperCase(),run:function(){suPage(c.names[0].toUpperCase(),c.body)}}})));
+  L.push(suGroup(6,K7.map(function(k){return {label:k.label,help:suHelpOf(k),run:function(){suMachineKey(k)}}})));
+  L.push(['DEFAULTS',suDefaults,true,false]);
   return L;
+}
+function suGroup(n,items){ /* f6 or f7: the first item; while one of them is showing and there are several, MORE, for the next */
+  if(!items.length)return ['',null,false,false];
+  var on=SU.grp===n&&SU.mode!=='main',i=on?(SU.gi+1)%items.length:0,more=on&&items.length>1;
+  return [more?'MORE':items[0].label,function(){SU.grp=n;SU.gi=i;items[i].run()},true,on,true,more?'the next: '+items[i].label.toLowerCase():items[0].help];
+}
+function suHelpOf(k){return typeof k.help==='function'?String(k.help()||''):String(k.help||'')}
+function suKeyHelp(){ /* the machine's own keys, at the foot of the HELP page */
+  var K=PH.setupKeys;
+  if(!K.length)return [];
+  return ['',"set-up's keys for this machine (f7"+(K.length>1?', more for the next':'')+'):'].concat(K.map(function(k){
+    return ['  '+k.label.toLowerCase().padEnd(13)+' '+suHelpOf(k),'',{hang:16}];
+  }));
+}
+var SUAPI={ /* what a machine's key is given: its pages, lists and words in SET-UP, and the way out of it */
+  page:function(title,lines){if(SU)suPage(String(title).toUpperCase(),Array.isArray(lines)?lines:[])},
+  choose:function(title,items,done){if(SU)suChoose(String(title).toUpperCase(),Array.isArray(items)?items:[],done)},
+  say:function(msg){suSay(String(msg))},
+  close:function(){suClose(true)}
+};
+function suMachineKey(k){
+  try{k.run(SUAPI)}catch(e){console.error(e);suSay('that key did nothing.')}
 }
 function suEl(tag,cls,text){var d=document.createElement(tag);if(cls)d.className=cls;if(text!=null)d.textContent=text;return d}
 function suLine(l,c){ /* one line of a page, as the glass shows it: links, struck text, gaps and colours, without the typing */
@@ -6092,7 +6123,8 @@ function suHint(){
   if(!SU)return;
   SU.said=false;
   SU.hint.textContent='  '+({main:'Up/Down move   Left/Right change   Escape leaves',page:'Up/Down scroll   Escape goes back',
-    connect:'Up/Down choose   Enter connects   Escape goes back',reset:'Up/Down choose   Enter confirms   Escape cancels'})[SU.mode];
+    connect:'Up/Down choose   Enter connects   Escape goes back',choose:'Up/Down choose   Enter picks   Escape goes back',
+    reset:'Up/Down choose   Enter confirms   Escape cancels'})[SU.mode];
 }
 function suOpen(){
   if(SU)return;
@@ -6107,7 +6139,7 @@ function suOpen(){
   [head,conn,body,hint,keys].forEach(function(x){el.appendChild(x)});
   el.addEventListener('click',function(e){e.stopPropagation()}); /* clicks on SET-UP stay in it (the glass would hand the keyboard back to the machine) */
   var crt=$('#crt');
-  SU={el:el,body:body,hint:hint,keys:keys,head:head,mode:'main',sel:0,more:0,off:crt.classList.contains('off')};
+  SU={el:el,body:body,hint:hint,keys:keys,head:head,mode:'main',sel:0,grp:null,gi:0,off:crt.classList.contains('off')};
   crt.classList.remove('off'); /* a machine that has shut down: the picture comes back for SET-UP, and goes again after */
   crt.appendChild(el);
   term.setAttribute('aria-hidden','true');
@@ -6135,9 +6167,10 @@ function suKeys(){ /* the labelled keys along the bottom */
   K.hidden=false;
   SU.labels=suLabels();
   SU.labels.forEach(function(L,i){
-    var b=suEl('button','su-key'+(SU.on===L[0]&&L[0]?' on':''));b.type='button';
+    var b=suEl('button','su-key'+(L[3]&&L[0]?' on':''));b.type='button';
     b.appendChild(suEl('span','su-fn','f'+(i+1)));b.appendChild(suEl('span','su-lab',L[0]||'\u00a0'));
-    b.setAttribute('aria-label','F'+(i+1)+(L[0]?' '+L[0].toLowerCase():' (none)'));
+    b.setAttribute('aria-label','F'+(i+1)+(L[0]?' '+L[0].toLowerCase()+(L[5]?': '+L[5]:''):' (none)'));
+    if(L[5])b.title=L[5];
     if(!L[2])b.disabled=true;
     b.addEventListener('click',function(){suPress(i)});
     K.appendChild(b);
@@ -6146,10 +6179,12 @@ function suKeys(){ /* the labelled keys along the bottom */
 function suPress(i){
   var L=SU&&SU.labels&&SU.labels[i];
   if(!L||!L[2]||!L[1])return;
+  if(!L[4])SU.grp=null;
+  if(SU.mode==='choose')SU.done=null; /* a list left by another key: its machine is not told */
   L[1]();
 }
 function suMain(){ /* the settings */
-  SU.mode='main';SU.on=null;SU.confirm=false;
+  SU.mode='main';SU.on=null;SU.confirm=false;SU.grp=null;SU.done=null;
   SU.head.querySelector('.su-title').textContent='SET-UP';
   var B=SU.body;B.textContent='';B.scrollTop=0;
   B.appendChild(suEl('div','line',''));
@@ -6251,6 +6286,46 @@ function suConnect(){ /* f2: the machines on the line; the one chosen boots from
   announce('Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.');
 }
 function suPicks(){var B=SU.body.querySelectorAll('.su-pick');for(var i=0;i<B.length;i++)B[i].classList.toggle('sel',i===SU.sel)}
+function suChoose(title,items,done){ /* a machine's pick list: items {text, value, current, disabled}; one with no value is a line
+  of text. done(value) when one is chosen, done(null) on Escape (after SET-UP is back at its settings) */
+  SU.mode='choose';SU.on=title;SU.confirm=false;SU.done=typeof done==='function'?done:null;
+  SU.head.querySelector('.su-title').textContent='SET-UP  '+title;
+  var B=SU.body;B.textContent='';B.scrollTop=0;
+  var picks=[],c=suCols();
+  items.forEach(function(x){
+    if(!x||typeof x!=='object')return;
+    if(x.value===undefined){B.appendChild(suLine([String(x.text||''),x.dim?'dim':''],c));return}
+    var b=suEl('button','line su-pick'+(x.disabled?' dim':''));b.type='button';
+    b.textContent=PROFILE.up((x.current?'* ':'  ')+String(x.text||''));b.style.paddingLeft='2ch';b.style.textIndent='-2ch';
+    b.setAttribute('aria-label',String(x.text||'')+(x.current?', in use now':'')+(x.disabled?', not available':''));
+    if(x.disabled)b.setAttribute('aria-disabled','true');
+    var n=picks.length;
+    b.addEventListener('click',function(){SU.sel=n;suPicks();suPicked()});
+    picks.push(x);B.appendChild(b);
+  });
+  SU.picks=picks;
+  var first=picks.findIndex(function(x){return !x.disabled});
+  SU.sel=Math.max(0,first);
+  suPicks();suKeys();suHint();suFocus();
+  announce(title+'. '+items.filter(function(x){return x&&typeof x==='object'}).map(function(x){return String(x.text||'')+(x.current?' (in use now)':'')+(x.value!==undefined&&x.disabled?' (not available)':'')}).join(', ')+'. Up and down choose, Enter picks.');
+}
+function suPicked(){ /* Enter or a click on the selected item of a machine's list */
+  var x=SU.picks[SU.sel],f=SU.done;
+  if(!x)return;
+  if(x.disabled){suSay('not available.');return}
+  SU.done=null;
+  if(f)try{f(x.value)}catch(e){console.error(e)}
+}
+function suStep(d){ /* the next item of a list that can be chosen, d: -1 or 1 */
+  var n=SU.picks.length,i=SU.sel;
+  for(var k=0;k<n;k++){i=(i+d+n)%n;if(SU.mode!=='choose'||!SU.picks[i].disabled)break}
+  SU.sel=i;
+}
+function suChooseBack(){ /* Escape from a machine's list: the settings, and the machine is told none was chosen */
+  var f=SU.done;SU.done=null;
+  suMain();suFocus();
+  if(f)try{f(null)}catch(e){console.error(e)}
+}
 function suGo(x){
   if(x.current){suSay('already on '+x.id+'.');return}
   suSay('connecting to '+x.id+'...');
@@ -6289,6 +6364,7 @@ function suResetGo(o){
 function suEscape(){
   if(!SU)return;
   if(SU.confirm){suYes(false);return}
+  if(SU.mode==='choose'){suChooseBack();return}
   if(SU.mode==='page'||SU.mode==='connect'){suMain();suFocus();return}
   suClose();
 }
@@ -6320,11 +6396,11 @@ window.addEventListener('keydown',function(e){
     }
     return;
   }
-  if(SU.mode==='connect'||SU.mode==='reset'){
-    var n=SU.picks.length;
-    if(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'){SU.sel=(SU.sel+(k==='ArrowUp'||k==='ArrowLeft'?-1:1)+n)%n;suPicks();suFocus()}
-    else if(k==='Enter'||k===' '){if(SU.mode==='connect')suGo(SU.picks[SU.sel]);else suResetGo(SU.picks[SU.sel])}
-    else if(k==='Backspace'&&SU.mode==='connect'){suMain();suFocus()}
+  if(SU.mode==='connect'||SU.mode==='reset'||SU.mode==='choose'){
+    if(!SU.picks.length){if(k==='Backspace')suEscape();return}
+    if(k==='ArrowUp'||k==='ArrowDown'||k==='ArrowLeft'||k==='ArrowRight'){suStep(k==='ArrowUp'||k==='ArrowLeft'?-1:1);suPicks();suFocus()}
+    else if(k==='Enter'||k===' '){if(SU.mode==='connect')suGo(SU.picks[SU.sel]);else if(SU.mode==='choose')suPicked();else suResetGo(SU.picks[SU.sel])}
+    else if(k==='Backspace'&&SU.mode!=='reset')suEscape();
     return;
   }
   var B=SU.body,h=B.clientHeight,lh=parseFloat(getComputedStyle(B).fontSize)*1.28||16; /* a page */
