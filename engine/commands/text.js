@@ -1188,6 +1188,7 @@ function shRun(a,raw){
     return;
   }
   if(!n||n.type==='d'||n.prot){P.typeLine((P.profile.v7?a[0]+': ':'')+a[0]+': cannot open','err');return} /* V7's sh: failed() puts the script's name ($0, prp()) before the message */
+  if(P.scriptFile&&P.scriptFile(n,a.slice()))return; /* sh script args: a script the machine runs itself */
   P.runScript(P.text(n),a.slice());
 }
 /* the shell's own: read, shift, break, continue and : */
