@@ -21,7 +21,17 @@ Phosphor.setup(function(P){
   function key(){
     if(!up()||kb.value.toLowerCase()!==C.slice(0,i))return;
     if(i<C.length){kb.value=C.slice(0,++i);send(new Event('input',{bubbles:true}));setTimeout(key,110);return}
-    setTimeout(function(){if(up()&&kb.value.toLowerCase()===C)send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))},300);
+    setTimeout(function(){if(up()&&kb.value.toLowerCase()===C){send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));i=0;setTimeout(leave,300)}},300);
+  }
+  /* then Return at mail's "?" after the letter, as its reader would: V7's mail goes on to the next letter, and after the last
+     it ends, the letter kept, so the visitor is at the shell's prompt with the letter above it. Not if they have typed meanwhile,
+     nor when there was no mail (no "?") */
+  function leave(){
+    if(theirs)return;
+    var idle=term.classList.contains('idle'),tail=out.textContent.slice(-4);
+    if(idle&&/\$\s*$/.test(tail))return; /* no letter: mail said so and the shell is back */
+    if(!idle||!/\?\s*$/.test(tail)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
+    setTimeout(function(){if(!theirs&&!kb.value&&term.classList.contains('idle'))send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))},600);
   }
   (function ready(){if(theirs)return;if(held||!term.classList.contains('idle')){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
 });
