@@ -1624,7 +1624,11 @@ function diskFull(by){ /* by: the program whose write did not fit (else the comm
   return PROFILE.diskFull||(PROFILE.dcl?'%SYSTEM-F-EXDISKQUOTA, disk quota exceeded':PROFILE.dos?'Insufficient disk space':
     PROFILE.perror||PROFILE.csh||PROFILE.bash?(by?by+': ':'')+'write error: No space left on device':'no space on dev 6/0'); /* V7's kernel (prdev): root on hp0, block major 6 in conf/c.c */
 }
-function bsize(L){return L.reduce(function(n,l){return n+lineOf(l)[0].length+1},0)-(L.open&&L.length?1:0)}
+function bsize(L){ /* a file's size: a byte a character, or the machine's own reckoning of its bytes when it has one (Debian's: UTF-8) */
+  var B=PH.debian&&PH.debian.bytesOf;
+  if(B&&L.some(function(l){return typeof l==='string'&&/[^\x00-\x7f]/.test(l)})&&L.every(function(l){return typeof l==='string'}))return B(L).length;
+  return L.reduce(function(n,l){return n+lineOf(l)[0].length+1},0)-(L.open&&L.length?1:0);
+}
 function body(n){return typeof n.body==='function'?n.body():n.body}
 function fsize(n){
   if(n.type==='d'){

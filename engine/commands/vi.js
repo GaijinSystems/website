@@ -14,6 +14,8 @@ function Vi(name,S,o){
   var count=0,op=null,opCount=0,pending=null,reg='"',regs={},exLine='',exKind=':',marks={};
   var undo=null,snapped=false,uline=null,lastF=null,search=null,last=null,cur=[],changed=false,noRec=false,replaying=false;
   var nu=false,typed=[],insCount=1,insKeys=true,lastSub=null;
+  var VIM=!!P.profile.bash,nocp=VIM&&!!o.nocp,warned=false,clean=''; /* vim: compatible as vi, as Debian's vim.tiny is; 'nocompatible' (o.nocp) by its names ex and view,
+                                                            as trixie's is: short file messages (shortmess=filnxtToOS) and the ruler */
 
   function line(){return L[r]}
   function scroll(by,reset){
@@ -32,10 +34,17 @@ function Vi(name,S,o){
     changed=true;dirty=true;
     if(!snapped){undo={L:L.slice(),r:r,c:c};snapped=true}
     if(!uline||uline.r!==r)uline={r:r,t:L[r]};
+    if(VIM&&ro&&!warned){warned=true;msg='W10: Warning: Changing a readonly file'} /* vim's change_warning, once */
   }
-  function info(){return '"'+(file||'No file')+'"'+(dirty?' [Modified]':'')+' line '+(r+1)+' of '+L.length+' --'+Math.floor(100*(r+1)/L.length)+'%--'}
-  function fileInfo(f,cut,wrote){ /* ex's iostats: what it read or wrote. cut: a last line with no newline, which it ends with one. vim (Linux) counts bytes */
-    var n=L.reduce(function(a,t){return a+t.length+1},0)-(cut?1:0),u=P.profile.bash?' byte':' character';
+  function info(){
+    if(nocp)return '"'+(file||'[No Name]')+'"'+(dirty?' [Modified]':'')+' '+L.length+' line'+(L.length===1?'':'s')+' --'+Math.floor(100*(r+1)/L.length)+'%--'; /* with the ruler, no line n of m */
+    return '"'+(file||'No file')+'"'+(dirty?' [Modified]':'')+' line '+(r+1)+' of '+L.length+' --'+Math.floor(100*(r+1)/L.length)+'%--';
+  }
+  function fileInfo(f,cut,wrote,fresh,T){ /* ex's iostats: what it read or wrote. cut: a last line with no newline, which it ends with one. vim (Linux) counts bytes.
+                                             fresh: a file the write made. T: lines read in, not the buffer's */
+    T=T||L;
+    var n=T.reduce(function(a,t){return a+t.length+1},0)-(cut?1:0),u=P.profile.bash?' byte':' character';
+    if(nocp)return '"'+f+'"'+(fresh?' [New]':'')+(ro&&!wrote&&T===L?' [readonly]':'')+(cut?' [noeol]':'')+' '+T.length+'L, '+n+'B'+(wrote?' written':'');
     return '"'+f+'"'+(ro&&!wrote?(P.profile.bash?' [readonly]':' [Read only]'):'')+(cut?' [Incomplete last line]':'')+' '+L.length+' line'+(L.length===1?'':'s')+', '+n+u+(n===1?'':'s')+(wrote&&P.profile.bash?' written':'');
   }
   function load(f){
@@ -43,29 +52,29 @@ function Vi(name,S,o){
     if(!n&&P.find(f,true))n={prot:true}; /* behind a locked folder: there, and not to be read */
     if(n&&n.type==='d'){msg='"'+f+'" Is a directory';return}
     if(n&&n.prot){msg='"'+f+'" Permission denied';return}
-    if(!n){L=[''];r=c=top=0;dirty=false;file=f;ro=false;msg='"'+f+'" [New file]';return}
-    ro=!n.dev&&!P.mayWrite(n); /* one who is logged in may not write, its owner too (4.3BSD's ex_io.c, vim's check_readonly) */
+    if(!n){L=[''];r=c=top=0;dirty=false;file=f;ro=!!o.ro;clean='';msg='"'+f+'" '+(nocp?'[New]':'[New file]');return}
+    ro=!!o.ro||!n.dev&&!P.mayWrite(n); /* one who is logged in may not write, its owner too (4.3BSD's ex_io.c, vim's check_readonly); o.ro: vim's -R, and view */
     L=P.text(n);var cut=L.open;L=L.length?L.slice():['']; /* the copy has no open end: every line it writes ends with a newline */
-    r=c=top=0;dirty=false;file=f;msg=fileInfo(f,cut);
+    r=c=top=0;dirty=false;file=f;msg=fileInfo(f,cut);clean=L.join('\n'); /* clean: the text as read or written, which an undo may come back to */
     undo=null;uline=null;marks={};
   }
   function write(f,bang){
     if(B43){try{msg=writeOut(f||file||err('No file|No current filename'),1,dol(),bang,false);return true}catch(x){if(x&&x.exm!==undefined){msg=x.exm;return false}throw x}}
     var to=f||file,same=to===file;
-    if(!to){msg='No current filename';return false}
+    if(!to){msg=VIM?'E32: No file name':'No current filename';return false}
     if(same&&ro&&!bang){msg=P.profile.bash?"E45: 'readonly' option is set (add ! to override)":'"'+to+'" File is read only';return false}
     var n=same&&ro&&P.profile.bash?P.named(to):null,m=n&&n.mode,lift=!!n&&n.owner===P.st.user&&!P.isImmutable(n); /* vim's :w! makes its owner's file writable for the write, then puts its mode back */
     if(lift)n.mode=P.modeOf(n).slice(0,2)+'w'+P.modeOf(n).slice(3);
-    var ok=P.writeFile(to,L,false);
+    var fresh=nocp&&!P.named(to),ok=P.writeFile(to,L,false);
     if(lift){if(m)n.mode=m;else delete n.mode}
     if(!ok){msg='"'+to+'" Permission denied';return false}
     if(same&&bang&&P.profile.bash)ro=false; /* :w! resets 'readonly' */
     if(!file)file=to;
-    if(to===file)dirty=false;
-    msg=fileInfo(to,false,true);
+    if(to===file){dirty=false;clean=L.join('\n')}
+    msg=fileInfo(to,false,true,fresh);
     return true;
   }
-  function quit(){V.next={k:'quit'};S.close();done()}
+  function quit(){V.next={k:'quit'};if(S){S.close();done()}} /* vim's Ex mode has no screen to close */
 
   /* ---------- drawing: long lines wrap, tabs go to every eighth column ---------- */
   function expand(t){
@@ -103,10 +112,18 @@ function Vi(name,S,o){
       var H=out.concat(hitL,['[Hit return to continue]']).slice(-S.rows);S.draw(H,S.rows-1,Math.min(S.cols-1,24));return;
     }
     var bottom=mode==='ex'?exKind+exLine:msg;
+    if(nocp&&mode!=='ex'&&bottom.length<S.cols-18)bottom=bottom.padEnd(S.cols-18)+ruler(top,i-1);
     out.push(bottom.slice(0,S.cols));
     if(mode==='ex'){cr=R;cc=Math.min(S.cols-1,bottom.length)}
     S.draw(out,cr,cc);
     if(msg&&mode!=='ex')S.say(msg);
+  }
+
+  function ruler(a,b){ /* vim's ruler: line,column in bytes, and the screen column after a dash where that differs (0-1 on an empty line); then
+                          where the lines a to b on the screen are in the file: All, Top, Bot or the percentage above them */
+    var t=L[r],cb=unescape(encodeURIComponent(t.slice(0,c))).length+1,cv=mode==='cmd'&&t.charAt(c)==='\t'?dispCol(t,c+1):dispCol(t,c)+1;
+    var below=L.length-1-b,pos=!a&&below<=0?'All':!a?'Top':below<=0?'Bot':Math.floor(a*100/(a+below))+'%';
+    return ((r+1)+','+(!t.length?'0-1':cb===cv?cb:cb+'-'+cv)).padEnd(14)+pos;
   }
 
   /* ---------- motions: each gives where the cursor lands, and how an operator should treat it ---------- */
@@ -357,11 +374,16 @@ function Vi(name,S,o){
   /* ---------- colon commands ---------- */
   function addr(s,st){
     var m;
-    if(s.charAt(st.i)==='.'){st.i++;return r+1}
-    if(s.charAt(st.i)==='$'){st.i++;return L.length}
-    if((m=s.slice(st.i).match(/^\d+/))){st.i+=m[0].length;return +m[0]}
-    if(s.charAt(st.i)==="'"){var k=s.charAt(st.i+1);st.i+=2;return marks[k]?marks[k].r+1:null}
-    return null;
+    if(s.charAt(st.i)==='.'){st.i++;return offs(r+1)}
+    if(s.charAt(st.i)==='$'){st.i++;return offs(L.length)}
+    if((m=s.slice(st.i).match(/^\d+/))){st.i+=m[0].length;return offs(+m[0])}
+    if(s.charAt(st.i)==="'"){var k=s.charAt(st.i+1);st.i+=2;return marks[k]?offs(marks[k].r+1):null}
+    return VIM?offs(null):null;
+    function offs(n){ /* vim's +n and -n after an address, or alone from the current line */
+      if(!VIM)return n;
+      while((m=s.slice(st.i).match(/^\s*([+-])(\d*)/))){st.i+=m[0].length;n=(n===null?r+1:n)+(m[1]==='+'?1:-1)*(m[2]===''?1:+m[2])}
+      return n;
+    }
   }
   function subst(a,b,rest){
     var d=rest.charAt(0),src,rep,fl='',p;
@@ -386,7 +408,7 @@ function Vi(name,S,o){
       });
       if(ok){L[y]=nt;hit=y}
     }
-    if(hit<0){msg='Substitute pattern match failed';return}
+    if(hit<0){msg=VIM?'E486: Pattern not found: '+src:'Substitute pattern match failed';return}
     r=hit;c=first(r);
   }
   function ex(s){
@@ -400,7 +422,7 @@ function Vi(name,S,o){
     var rest=s.slice(st.i).trim(),m=rest.match(/^([a-zA-Z]+|!|=|&)?(!?)\s*([\s\S]*)$/),cmd=m[1]||'',bang=m[2],arg=m[3];
     if(!cmd&&a!==null){r=Math.max(0,Math.min(L.length-1,b-1));c=first(r);return}
     var from=(a===null?r+1:a)-1,to=(b===null?r+1:b)-1;
-    if(from<0||to>=L.length||from>to){if(cmd||a!==null){msg='Not that many lines in buffer';return}}
+    if(from<0||to>=L.length||from>to){if(cmd||a!==null){msg=VIM?'E16: Invalid range':'Not that many lines in buffer';return}}
     switch(cmd){
       case '':return;
       case 'w':case 'wr':case 'write':
@@ -411,10 +433,10 @@ function Vi(name,S,o){
         if(write(arg.trim(),bang))quit();
         return;
       case 'q':case 'quit':
-        if(dirty&&!bang){msg='No write since last change (:quit! overrides)';return}
+        if(dirty&&!bang){msg=VIM?'E37: No write since last change (add ! to override)':'No write since last change (:quit! overrides)';return}
         quit();return;
       case 'e':case 'edit':
-        if(dirty&&!bang){msg='No write since last change (:edit! overrides)';return}
+        if(dirty&&!bang){msg=VIM?'E37: No write since last change (add ! to override)':'No write since last change (:edit! overrides)';return}
         load(arg.trim()||file);return;
       case 'r':case 'read':{
         var n=P.unread(P.named(arg.trim()||file));
@@ -424,7 +446,7 @@ function Vi(name,S,o){
         var T=P.text(n);
         Array.prototype.splice.apply(L,[to+1,0].concat(T));
         r=to+1;c=0;
-        msg='"'+arg.trim()+'" '+T.length+' lines';
+        msg=nocp?fileInfo(arg.trim(),T.open,false,false,T):'"'+arg.trim()+'" '+T.length+' lines';
         return;
       }
       case 'f':case 'file':
@@ -470,7 +492,7 @@ function Vi(name,S,o){
         return;
       }
       case 'vi':case 'visual':return;
-      default:msg=cmd+': Not an editor command';
+      default:msg=VIM?'E492: Not an editor command: '+s:cmd+': Not an editor command';
     }
   }
   /* ---------- 4.3BSD's ex 3.7 (ucb/ex): the editor under vi, and itself as ex, edit and view. Its commands as ex_cmds.c decodes
@@ -1144,7 +1166,7 @@ function Vi(name,S,o){
   }
   function cmdKey(k){
     if(pending){var f=pending;pending=null;f(k);return}
-    if(B43&&k==='Q'&&!op&&!count){V.next={k:'ex'};S.close();done();return} /* ex's command mode, on the lines below */
+    if((B43||VIM)&&k==='Q'&&!op&&!count){V.next={k:'ex'};S.close();done();return} /* ex's command mode, on the lines below (vim's Ex mode) */
     if(k==='Escape'||k==='C-['){if(!op&&!count)bell();op=null;count=0;return}
     if(/^[1-9]$/.test(k)||(k==='0'&&count)){count=Math.min(count*10+ +k,MAXCOUNT);return}
     var n=Math.min((count||1)*(op?opCount||1:1),MAXCOUNT),given=count>0||(op&&opCount>1);
@@ -1282,7 +1304,60 @@ function Vi(name,S,o){
     clamp();
     render();
   }
-  if(!B43)return {feed:feed,draw:render,start:function(d){done=d;if(file)load(file);render()}};
+  if(!B43){
+    V.feed=feed;V.draw=render;V.start=function(d){done=d;if(file)load(file);render()};
+    if(!VIM)return V;
+    /* vim's Ex mode: the file read first, then a command a line at a time. The current line is the last; a command that changes the
+       text prints the line it leaves current, a line address prints that line, and an empty line the next one */
+    V.begin=function(){if(file)load(file);if(L.length)r=L.length-1;var m=msg;msg='';return m};
+    V.attach=function(s2,d){S=s2;done=d;mode='cmd';msg='';clamp();render()};
+    V.exLine=function(s){
+      var out=[],t=s.replace(/^[\s:]+/,''),pl=function(y){return (nu?String(y+1).padStart(7)+' ':'')+L[y]},empty=L.length===1&&!L[0];
+      msg='';snapped=false;V.next=null;
+      if(!t){if(r>=L.length-1||empty)return {out:['E501: At end-of-file']};r++;c=first(r);return {out:[pl(r)]}}
+      var st={i:0},a=null,b=null;
+      if(t.charAt(0)==='%'){a=1;b=L.length;st.i=1}else{a=addr(t,st);b=a;if(t.charAt(st.i)===','){st.i++;b=addr(t,st);if(a===null)a=r+1;if(b===null)b=r+1}}
+      var m=t.slice(st.i).trim().match(/^([a-zA-Z]+|#|=|&|!)?/),cm=m[1]||'',f=(a===null?r+1:a)-1,e=(b===null?r+1:b)-1,bad=f<0||e>=L.length||f>e;
+      if(/^(p|pr|print|P|nu|number|#|)$/.test(cm)){
+        if(bad)return {out:['E16: Invalid range']};
+        if(cm&&empty)return {out:['E749: Empty buffer']};
+        var num=/^(nu|number|#)$/.test(cm),was=nu;nu=nu||num;
+        for(var y=f;y<=e;y++)out.push(pl(y));
+        nu=was;r=e;c=first(r);return {out:out};
+      }
+      if(/^(a|append|i|insert|c|change)$/.test(cm)){if(bad&&!(cm.charAt(0)!=='c'&&e===-1))return {out:['E16: Invalid range']};return {out:[],need:{k:cm.charAt(0),a:f,b:e}}}
+      if(/^(vi|visual)$/.test(cm))return {out:[],need:{k:'vi'}};
+      if(/^(u|undo)$/.test(cm)){if(!undo)return {out:['Already at oldest change']};var was2={L:L.slice(),r:r,c:c};L=undo.L;r=undo.r;c=undo.c;undo=was2;dirty=L.join('\n')!==clean;return {out:[pl(r)]}}
+      if(cm==='!'){var sc=t.slice(st.i).trim().slice(1);if(!sc.trim())return {out:['E471: Argument required']};return {out:[],need:{k:'!',cmd:sc}}}
+      if(/^(g|global|v|vglobal)$/.test(cm)){
+        var q=t.slice(st.i).trim().slice(cm.length),dl=q.charAt(0),w=q.split(dl),re;
+        if(w.slice(2).join(dl).trim().replace(/^(p|pr|print)$/,'')===''){
+          try{re=P.safeRe(P.bre(w[1]||''))}catch(x){return {out:['E486: Pattern not found: '+(w[1]||'')]}}
+          L.forEach(function(x,y){if((a===null||y>=f&&y<=e)&&re.test(x)===(cm.charAt(0)==='g')){out.push(pl(y));r=y}});
+          return {out:out.length?out:['E486: Pattern not found: '+(w[1]||'')]};
+        }
+      }
+      var n0=L.length,t0=L.join('\n'),r0=r;
+      ex(t);
+      var said=msg&&!/^W10:/.test(msg)?[msg]:[];msg=''; /* the warning is written over by the line printed after the change */
+      if(V.next&&V.next.k==='quit')return {out:said,need:{k:'q'}};
+      if(/^(e|edit)$/.test(cm)&&file)r=L.length-1;
+      if(said.length)return {out:said};
+      if(L.length!==n0||L.join('\n')!==t0)return {out:[pl(Math.min(r,L.length-1))]};
+      if(r!==r0)return {out:[pl(r)]};
+      return {out:[]};
+    };
+    V.addLines=function(n,T){ /* what a, i or c read, up to the line with a lone dot */
+      if(n.k==='c'&&!T.length){snap();L.splice(n.a,n.b-n.a+1);if(!L.length)L=[''];r=Math.min(n.a,L.length-1);return}
+      if(!T.length)return;
+      snap();
+      var at=n.k==='a'?n.b+1:n.k==='i'?Math.max(0,n.b):n.a;
+      if(n.k==='c')L.splice(n.a,n.b-n.a+1);
+      if(L.length===1&&!L[0]&&n.k!=='c'){L=T.slice();r=L.length-1;return}
+      Array.prototype.splice.apply(L,[at,0].concat(T));r=at+T.length-1;c=first(r);
+    };
+    return V;
+  }
   /* 4.3BSD: the editor starts on its files (ex.c main), and runs on the screen (attach) or a line at a time (exLine) */
   initOpts();hush=!!o.hush;
   V.feed=feed;V.draw=render;V.exLine=function(l,eof){lineMode=!S||V.line;zeof=!!eof;return exRun(l)};V.appendLines=appendLines;
@@ -1316,13 +1391,50 @@ P.command({names:['vi'],path:'/bin',
     'there is a way out. everyone finds it eventually.']},
   run:function(a){
     if(P.profile.bsd43){edit43(a,'vi');return}
+    var o={},f=a,V;
+    if(P.profile.bash){ /* vim's -R (read only), -e (Ex mode), -N and -C ('nocompatible' or not), and -- before the files */
+      f=[];
+      for(var i=0;i<a.length;i++){var x=a[i];if(x==='--'){f=f.concat(a.slice(i+1));break}if(x==='-R')o.ro=true;else if(x==='-e')o.line=true;else if(x==='-N')o.nocp=true;else if(x==='-C')o.nocp=false;else f.push(x)}
+      if(o.line){vimEx(Vi(f[0],null,o));return}
+    }
     if(P.piped()){P.typeLine('ex: Visual needs addressable cursor or upline capability','err');return}
     P.program(function(S,res){
-      var V=Vi(a[0],S);
+      V=Vi(f[0],S,o);
       V.start(res);
       return V;
     });
+    if(P.profile.bash)P.queue(function(){if(V&&V.next&&V.next.k==='ex')vimEx(V,true)}); /* Q */
   }});
+
+/* vim's Ex mode, at its : prompt: by the name ex (vim -e), or from the screen with Q. Its commands from a pipe are read without a prompt,
+   and without the messages before the first */
+function vimEx(V,back){
+  var T=P.stdin()!==null?null:false;
+  if(!back){var m=V.begin();if(T===false&&m)P.typeLine(m)}
+  if(T===false)P.typeLine('Entering Ex mode.  Type "visual" to go to Normal mode.');
+  function next(then,text){ /* text: the lines a, i and c read, with no prompt */
+    if(T===null){P.input([],function(L){T=L.slice();next(then,text)});return}
+    if(T){then(T.length?T.shift():null);return}
+    P.ask(text?'':':',function(l){then(l)});
+  }
+  function step(){next(function(l){
+    if(l===P.INT||l===null&&!T){step();return} /* ^C: the prompt again */
+    if(l===null)return; /* the end of the pipe */
+    var R=V.exLine(l),n=R.need;
+    R.out.forEach(function(t){P.typeLine(t)});
+    if(!n){step();return}
+    if(n.k==='q')return;
+    if(n.k==='vi'){
+      if(T){step();return}
+      P.program(function(S,res){V.attach(S,res);return V});
+      P.queue(function(){if(V.next&&V.next.k==='ex')vimEx(V,true)});
+      return;
+    }
+    if(n.k==='!'){P.typeLine(':!'+n.cmd);P.exec(n.cmd);P.queue(step);return}
+    var I=[];(function more(){next(function(t){if(t===null||t===P.INT||t==='.'){V.addLines(n,I);step();return}I.push(t);more()},true)})(); /* a, i, c */
+  })}
+  step();
+}
 
 /* 4.3BSD's ex 3.7 is vi, ex, edit, view and e, one program by four names (ex.c main): its flags (- quiet, -R read only, -v visual,
    -t tag, -r recover), then +command, then the files. vi and view start on the screen, the rest at ex's : prompt, a line at a time;
