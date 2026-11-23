@@ -36,12 +36,6 @@ to reach the operator, write to:
 {email} -> mailto:{email}
 ~
 
-# SET-UP's SOURCE page on f6 (not typed: at the prompt, source is whatever the machine makes of it).
-== command: source | where to get the source code ==
-this terminal is free software (gnu agpl v3 or later).
-the source code for it, and for every project in the letter, is at:
-https://github.com/GaijinSystems -> https://github.com/GaijinSystems
-
 == aliases ==
 cl = clear
 cll = clear ; ls -l
