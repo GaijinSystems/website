@@ -304,6 +304,7 @@ var DEBHELP=["Mail Command\t\t\tDescription","-------------------------\t-------
   "that might conflict with the command string.","","A <recipient list> consists of recipient addresses or aliases separated by","spaces.  Aliases are defined in .mailrc in your home directory.",
   "","<file> is a full or relative pathname, +folder, % (system inbox), %user","(specified user's system inbox), # (previous file), & (mbox file), or an",
   "expression understood by ${SHELL:-/bin/sh} -c 'echo ...'."]; /* /usr/share/bsd-mailx/mail.help */
+P.debMailHelp=DEBHELP; /* the file, for the machine's file system */
 function bmail(a,raw,w,kind){
   var K=BM[kind],deb=kind==='deb',path=spoolOf(P.st.user),sys=true,i,subj,given=null;
   for(i=0;i<a.length&&a[i].charAt(0)==='-';i++){
@@ -460,7 +461,7 @@ function bmail(a,raw,w,kind){
           break;
         case '=':P.typeLine(String(dot+1));break;
         case 'help':
-          if(deb){P.say(DEBHELP);break}
+          if(deb){P.exec((P.env.PAGER||'pager')+' /usr/share/bsd-mailx/mail.help </dev/null');P.queue(loop);return} /* bsd-mailx's help: $PAGER, or /usr/bin/pager, on its help file, its standard input not the terminal */
           var hf=P.find(K.help,true);if(hf)P.say(P.body(hf));else P.typeLine(K.help+': No such file or directory','err');break;
         case 'shell':P.exec(arg);P.queue(function(){P.typeLine('!');P.queue(loop)});return;
         case 'preserve':if((R=list(arg)))R.forEach(function(x){L[x].pre=true});break;

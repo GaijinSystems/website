@@ -124,6 +124,7 @@ body{
 .line a:hover{text-decoration-style:solid}
 .line a:focus-visible{text-decoration-style:solid;outline:2px solid currentColor;outline-offset:2px}
 .line.row{padding:.16em 0} /* project rows (mail) get 25% more room so the underlines do not crowd */
+.line .rev{background:var(--phos);color:#020603;text-shadow:none} /* reverse video in a line: a terminal driver's own echo (VMS's " Exit ", " Cancel ", " Interrupt ") */
 .cursor{
   display:inline-block;width:.62em;height:1.02em;margin-left:1px;vertical-align:-.17em;
   background:var(--phos);

@@ -844,6 +844,16 @@ function ttBell(){ /* the bell behind the platen: a struck bell's few partials, 
   });
 }
 
+function vtBell(){ /* a video terminal's bell (BEL): a short beep from its speaker, only with sound on */
+  var c=sndOn();if(!c)return;
+  var t=c.currentTime,o=c.createOscillator(),g=c.createGain();
+  o.type='square';o.frequency.value=780;
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.06,t+.005);g.gain.setValueAtTime(.06,t+.11);g.gain.exponentialRampToValueAtTime(.0001,t+.14);
+  o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+.16);
+}
+function bell(){if(TELE.on)ttBell();else vtBell()} /* PH.bell: a BEL a machine sends, on whichever terminal is in use */
+PH.bell=bell;
+
 /* ---------- afterglow ---------- */
 var lastG=0;
 function afterglow(top,a,ms,force){
@@ -909,7 +919,7 @@ function typeLine(text,cls,cb,opt){
     if(gone()){res();return}
     text=UP(text);
     var above=side&&bufNode?bufNode.parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
-    var d=more||document.createElement('div'),host=d;OPEN=null;if(more&&JOIN===more)JOIN=null;
+    var d=more||document.createElement('div'),host=d;OPEN=null;if(more&&JOIN===more)JOIN=null;d.opening=!!opt.open; /* opening: what is going out now leaves the line open */
     if(!more)d.className='line'+(cls?' '+cls:'')+(opt.row?' row':'');
     /* indent: left margin for the whole line; hang: extra margin for wrapped continuation lines only */
     if(opt.indent||opt.hang){d.style.paddingLeft=((opt.indent||0)+(opt.hang||0))+'ch';if(opt.hang)d.style.textIndent=(-opt.hang)+'ch'}
@@ -5834,12 +5844,44 @@ function filec(list){
   L.forEach(function(x){while(x.indexOf(c)!==0)c=c.slice(0,-1)});
   setBuf(pre+dir+c);
 }
-function atCursor(s){var at=cursor.parentNode;if(at)at.insertBefore(document.createTextNode(s),cursor)} /* text just before the cursor, where it is */
+function atCursor(s,rev){ /* text just before the cursor, where it is; rev: in reverse video, as a terminal driver's own echo (VMS's " Exit ") */
+  var at=cursor.parentNode;if(!at)return;
+  var n=document.createTextNode(s);if(rev){var sp=document.createElement('span');sp.className='rev';sp.appendChild(n);n=sp}
+  at.insertBefore(n,cursor);
+}
+function driverEcho(q){ /* a machine's echo of a control key {says, rev, nl, cr, blank}: nl, on a line of its own (after a CR LF); cr, over the
+                           start of the line it is in (a CR first: what it covers goes, what is beyond it stays). The line then ends */
+  var ln=cursor.parentNode;if(!ln)return;
+  if(bufNode){bufNode.data+=bufTail.data;bufTail.data=''}
+  if(q.nl){var d=document.createElement('div');d.className='line';out.appendChild(d);d.appendChild(cursor);trim(out,240)}
+  else if(q.cr){
+    var t=ln.textContent,k=q.says.length;
+    while(ln.firstChild)ln.removeChild(ln.firstChild);ln.appendChild(cursor);
+    if(t.length>k)ln.appendChild(document.createTextNode(t.slice(k)));
+  }
+  atCursor(q.says,q.rev);
+  if(q.blank){var b=document.createElement('div');b.className='line';out.appendChild(b);b.appendChild(cursor);trim(out,240)} /* blank: an empty line after it */
+}
 function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt */
   if(bufNode&&!READ&&MODE==='wait'){leavePrompt();prompt(PROFILE.loginPrompt,'login');return} /* an idle line: ^C wakes it as RETURN does */
   var q=PH.onInterrupt&&!(bufNode&&!READ&&MODE!=='shell')?PH.onInterrupt(!!(READ&&TRAP)):null; /* a machine's own QUIT (Multics): what it shows instead of ^C; true when a program takes the ^C itself */
-  if(q&&typeof q==='object'){if(q.same&&(bufNode||GL.n)&&cursor.parentNode){JOIN=cursor.parentNode;JOIN.attnCut=true}q=q.says} /* {says, same}: what it shows, and no new line: the next read goes on in this one, at a read or in a line cut short as it typed (VM/370's TERMINAL ATTN OFF) */
-  if(q!=null||!PH.echoCtl||PH.echoCtl())atCursor(q==null?'^C':q); /* PH.echoCtl: a machine whose tty may have echoctl off (Linux's -echoctl) echoes no ^C then */
+  var take=false;
+  if(q&&typeof q==='object'){
+    if(q.same&&(bufNode||GL.n)&&cursor.parentNode){JOIN=cursor.parentNode;JOIN.attnCut=true} /* {says, same}: what it shows, and no new line: the next read goes on in this one, at a read or in a line cut short as it typed (VM/370's TERMINAL ATTN OFF) */
+    take=!!q.take; /* {take}: a running program catches the interrupt while it computes, no read up: its handler runs and it goes on */
+    if(q.nl||q.cr||q.rev){ /* the machine's terminal driver echoes it its own way ({says, rev, nl, cr, blank}: driverEcho) */
+      driverEcho(q);
+      q='';
+    }else
+    if(q.fresh&&!bufNode&&cursor.parentNode){ /* {fresh}: a running program's ^C, echoed where a glass terminal's cursor is: after a whole line, at the start of the next; what comes next (its handler's output, or the prompt) goes on in that line */
+      var ln=cursor.parentNode,typing=GL.n>0&&ln===out.lastElementChild&&ln.opening; /* typing: output with no newline going out in that line now, which the echo goes after */
+      if(!(OPEN&&OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
+      atCursor(q.says==null?'^C':q.says);if(ln===out.lastElementChild&&!typing)OPEN=JOIN=ln;
+      q='';
+    }else q=q.says;
+  }
+  if(q!==''&&(q!=null||!PH.echoCtl||PH.echoCtl()))atCursor(q==null?'^C':q); /* PH.echoCtl: a machine whose tty may have echoctl off (Linux's -echoctl) echoes no ^C then */
+  if(take){HOLD=false;resumeHeld();return}
   HOLD=false; /* and, as the tty did, undo a ^S: nothing waits for a ^Q that will not come */
   if(TELE.on&&buf){ /* V7's flushtty: what was typed ahead is thrown away; what the paper shows of it stays */
     if(bufNode&&bufNode.parentNode)bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()),bufNode);
@@ -5859,7 +5901,13 @@ function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt *
   resumeHeld();
   if(READ)finishRead(null);
 }
-function eof(){ /* ^D: end of input, or logout at an empty prompt */
+function eof(k){ /* ^D: end of input, or logout at an empty prompt */
+  var q=k&&PH.onEof&&(READ||bufNode&&MODE==='shell')?PH.onEof(k,!!READ):null; /* a machine whose terminal driver echoes the end of a read its own way (VMS's ^Z: " Exit " in reverse video) */
+  if(q){
+    driverEcho(typeof q==='string'?{says:q}:q);
+    if(READ){finishRead((TELE.on?ttCanon(buf):buf)||null);return}
+    leavePrompt();prompt();return; /* at the command prompt: it asks again */
+  }
   if(READ){finishRead((TELE.on?ttCanon(buf):buf)||null);return}
   if(bufNode&&MODE==='shell'&&buf&&B43&&CSH&&has(CSHV,'filec')){filec(true);return} /* filec: ^D after a word lists what it could be */
   if(bufNode&&MODE==='shell'&&!buf&&!PROFILE.dos){leavePrompt();run('exit')}
@@ -5868,8 +5916,8 @@ function ctrlKey(e){
   var k=(e.key||'').toLowerCase();
   if(PH.wreck.ctrl&&PH.wreck.ctrl(k)){e.preventDefault();return true} /* a wrecked machine's console: ^P, the VAX's halt */
   if(k==='c'){if(String(window.getSelection&&getSelection()))return false;interrupt()}
-  else if(k==='d')eof();
-  else if(k==='z'&&PROFILE.dos)eof();
+  else if(k==='d')eof('d');
+  else if(k==='z'&&PROFILE.dos)eof('z');
   else if(k==='z'&&control())tstp();
   else if(k==='s')HOLD=true;
   else if(k==='q'){HOLD=false;resumeHeld()}
