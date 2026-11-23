@@ -16,18 +16,19 @@
 P.command({names:['ls'],core:true,help:'list files',path:'/bin',
   man:function(pr){ /* V7's ls has no -R; 4.3BSD's and System V's (IRIX) have */
     var v7=!pr.perror&&!pr.csh;
-    return {what:'list contents of directory',syn:v7?'ls [ -ladsi ] [ name ... ]':pr.sysv&&pr.csh?'ls [ -RadCxlogniFs ] [ name ... ]':'ls [ -ladsiFR ] [ name ... ]',desc:[
+    return {what:'list contents of directory',syn:v7?'ls [ -ladsi ] [ name ... ]':pr.sysv&&pr.csh?'ls [ -RaAdCxlogniFs ] [ name ... ]':'ls [ -laAdsiFR ] [ name ... ]',desc:[
     'for each folder named, lists its contents; for each file, repeats its name. with no name, lists the working directory, in alphabetical order. the files named come first, then the folders, each in alphabetical order.',
     '',
     pr.sysv&&pr.csh?'-l   long listing: mode, links, owner, group, size in bytes and the time of last change.':'-l   long listing: mode, links, owner, size in bytes and the time of last change.',
     '-d   for a folder, list the folder itself and not what is in it.',
-    '-a   also list names beginning with a dot, which are otherwise hidden. this includes . and .., the folder itself and the one above it.',
+    v7?'-a   also list . and .., the folder itself and the one above it, which are otherwise left out.':'-a   also list names beginning with a dot, which are otherwise hidden. this includes . and .., the folder itself and the one above it.',
+    v7?null:'-A   as -a, but without . and ..'+(pr.perror?'; always on for the super-user.':'.'),
     pr.perror?'-s   give the size of each file in kilobytes, before its name, and the total for each folder.':'-s   give the size of each file in 512-byte blocks, before its name, and the total for each folder.',
     '-i   for each file, print the i-number in the first column of the report.'].concat(v7?[]:[
     '-F   mark folders with a trailing / and executable files with a trailing *.',
     '-R   recursively list the folders found, each after a blank line and its name, then the folders in it, before the next.'].concat(pr.sysv&&pr.csh?[
     '-C   list in columns, reading down; -x in columns, reading across. without them, one name a line.',
-    '-o   and -g: the long listing without the group, or without the owner. -n gives their numbers instead of their names.']:[]))}},
+    '-o   and -g: the long listing without the group, or without the owner. -n gives their numbers instead of their names.']:[])).filter(function(x){return x!==null})}},
   run:function(a){
     /* the ls of V7, 4.3BSD or IRIX (System V's). V7's skips a letter it does not know, -F and -R among them, and takes only its first word
        as options: any after it are names (ls -l -a: "-a not found") */
@@ -41,6 +42,10 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
        on the disk (diskNames: a new name takes the first slot an old one left). V7's and IRIX's ignore -d with it ("ltype=='d' &&
        dflg==0 || fflg"); 4.3BSD's -d still lists the names themselves */
     if(force){all=true;long=false;blocks=false;byTime=false;rev=false}
+    /* the names beginning with a dot: V7's readdir leaves out only . and .. without -a, so it lists the others always; 4.3BSD's
+       and IRIX's leave out every one without -a or -A (-A: all but . and ..), and 4.3BSD's sets -A for the super-user
+       ("Aflg = getuid() == 0") */
+    var almost=v7||/A/.test(fl)||P.profile.bsd43&&P.isRoot();
     function order(x,y,kx,ky){var r=byTime&&x.date-y.date?(y.date>x.date?1:-1):kx<ky?-1:kx>ky?1:0;return rev?-r:r}
     var GN=new Map(); /* -g: each owner's group name, looked up once */
     function row(name,n){ /* -l's row; with -g, the group /etc/group gives the owner's group number in /etc/passwd ("%-6d" when it has none) */
@@ -126,7 +131,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
       var ents;
       if(force)ents=n.type!=='d'?[]:P.diskNames(n).map(function(k){return [k,k==='.'?n:k==='..'?n.parent:n.kids[k]]});
       else{
-        ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'});
+        ents=Object.keys(n.kids).filter(function(k){return all||almost||k.charAt(0)!=='.'});
         if(!force&&!v7)ents.sort(); /* V7's: sorted below, . and .. with the rest */
         ents=ents.map(function(k){return [k,n.kids[k]]});
         if(all)ents=[['.',n],['..',n.parent]].concat(ents);
