@@ -488,7 +488,7 @@ function bmail(a,raw,w,kind){
   })();
 }
 function bcompose(to,subj,deb,then,echo){ /* Mail's collect(): the subject (asked for unless given), the text to the end of input (or a dot, where
-                                              Debian's mail.rc sets dot), EOT, and Debian's Cc: (askcc) */
+                                              Debian's mail.rc sets dot), EOT, and Debian's Cc: (askcc); bsd-mailx 8.1.2 prints no EOT at ^D, going straight to Cc: */
   if(echo){P.typeLine('To: '+to.join(' '));P.typeLine('Subject: '+subj)}
   if(subj===null||subj===undefined)P.ask('Subject: ',function(s){if(s===P.INT||s===null){P.typeLine('');if(then)then();return}text(s)},true);
   else text(subj);
@@ -498,7 +498,7 @@ function bcompose(to,subj,deb,then,echo){ /* Mail's collect(): the subject (aske
       P.ask('',function(l){
         if(l===P.INT){if(warned){P.typeLine('');if(then)then();return}warned=true;P.typeLine('(Interrupt -- one more to kill letter)');more();return}
         if(l===null||l==='.'){ /* both mail.rc files set dot */
-          if(l===null)P.typeLine('EOT');
+          if(l===null&&!deb)P.typeLine('EOT');
           if(deb)P.ask('Cc: ',function(){fin()},true);else fin();
           return;
         }

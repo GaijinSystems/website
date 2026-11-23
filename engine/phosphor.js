@@ -902,7 +902,7 @@ function typeLine(text,cls,cb,opt){
     var gen=GEN,burst=1,side=ASIDE,job=ASIDE&&ASIDE.job,res=res0,own=inner&&inner.proc; /* side: whose line this is, even when its turn comes later; own: the foreground pipeline's */
     text=typeof text==='function'?text():text; /* a function = text worked out when its turn comes (ping) */
     if(cls==='err')STATUS=1;
-    var to=cls!=='err'?SINK:ERRSINK!==GLASS?ERRSINK:null; /* a pipe or a file; errors still go to the glass, unless 2>file or 2>&1 */
+    var to=opt.glass?null:cls!=='err'?SINK:ERRSINK!==GLASS?ERRSINK:null; /* a pipe or a file; errors still go to the glass, unless 2>file or 2>&1. glass: the terminal, whatever is SINK now */
     if(to){
       if(to.pipe&&to.pipe.gone){if(!to.broke)pipeBroke(to);if(cb)cb();res();return} /* its reader has gone: this write gets SIGPIPE */
       var dat=!!opt.raw||isData(text),l=' '.repeat(opt.indent||0)+(opt.pre||'')+strip(text,dat);if(dat)to.raw=true; /* raw: the stream has bytes in it, which a file made from it keeps */
@@ -2016,6 +2016,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     exported:function(n){var F=fnTab()[n];return !!(F&&F.x)},
     export:function(n,on){var F=FNS[n];if(!F)return false;fnPut(n,Object.assign({},F,{x:!!on}));return true}, /* export -f, export -fn */
     local:function(n){return fnLocal(n,DASH)},locals:function(){var fr=FNFR[FNFR.length-1];return fr?Object.keys(fr.keep):[]},
+    env:function(){return fnEnvRows()}, /* [BASH_FUNC_name%%, value] for each function in the environment of what the shell runs */
     depth:function(){return FNDEPTH},skip:'\uE036'}, /* FNSKIP */
   bourne:{on:false, /* 4.3BSD's sh (on: the machine has it): run(fn) with its grammar; start() one at the terminal; leave(status): exit or ^D in that one, true if it was */
     run:function(fn){runAs('sh',fn)},bash:function(fn){runAs('bash',fn)},csh:function(fn){runAs('csh',fn)},start:function(bash,args){bourne(true,true,bash);if(args)BSH[BSH.length-1].args=args}, /* start(true): bash on Debian, csh on IRIX */top:function(){var t=BSH[BSH.length-1];return t&&t.tty?(t.bash?'bash':'sh'):null}, /* top(): the shell at the terminal started last, 'sh', 'bash' (Debian) or null */sh:function(){return !CSH}, /* sh: is it sh's grammar now; bash(fn): fn with bash's (Debian) */
@@ -2442,11 +2443,11 @@ function shTop(){ /* is the shell reading now a Bourne shell: one started since 
   return BSH.length>0&&!BSH[BSH.length-1].bash;
 }
 function bourne(on,tty,bash){ /* a Bourne shell starts (tty: at the terminal) or ends. bash: on Debian, a bash at the terminal instead (on IRIX, a csh), which ends the same way */
-  if(on){var fw=FNS;if(PROFILE.bash)FNS=bash?fnExported(FNS):FNNONE;BSH.push({fns:fw,tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign({},ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs()}:null});if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
+  if(on){var fw=FNS,ew=FNENV;if(PROFILE.bash){var inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh}BSH.push({fns:fw,fenv:ew,tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign({},ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs()}:null});if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
   if(!BSH.length)return;
   var b=BSH.pop(),w=b.was;
   if(w){if(w.back)w.back();refill(ENV,w.env);if(find(w.cwd,true))ST.cwd=w.cwd;ARGS=w.args;DLN0=w.ln[0];DSKIP=w.ln[1];PH.aliases=w.al}
-  if(PROFILE.bash)FNS=b.fns; /* the functions of the shell it goes back to */
+  if(PROFILE.bash){FNS=b.fns;FNENV=b.fenv} /* the functions of the shell it goes back to */
   else if(b.opt){if(b.opt.length)ENV.OPTIND=b.opt[0];else delete ENV.OPTIND} /* sh -c or sh file from csh: OPTIND was that sh's own */
   grammar(shTop());
   if(w&&w.jobs)unparkJobs(w.jobs); /* with the parent's grammar: whether it has job control */
@@ -2471,8 +2472,14 @@ function fnHead(t){ /* a function's definition: [text, name, body], or null. Sys
 function fnTab(){return SV?svState().fn:FNS} /* the functions of the shell reading */
 function fnPut(name,F){if(SV){if(F)svState().fn[name]=F;else delete svState().fn[name];return}var T=Object.assign(Object.create(null),FNS);if(F)T[name]=F;else delete T[name];FNS=T}
 function fnExported(T){var o=Object.create(null);Object.keys(T).forEach(function(k){if(T[k].x)o[k]=T[k]});return o} /* what export -f gives a new bash (BASH_FUNC_name%% in its environment) */
-function fnFresh(bash,fn){ /* fn as a new process of bash (true) or dash: bash brings in the functions exported to it, dash none */
-  var was=FNS;FNS=bash?fnExported(was):FNNONE;fn();queue(function(){FNS=was},true);
+var FNENV=null; /* in a dash: the BASH_FUNC_name%% variables of the environment it was given, which it passes on to what it runs (a bash started from it has them) */
+function fnInherit(){return FNENV||fnExported(FNS)} /* the functions in the environment of a process this shell starts */
+function fnEnvRows(){ /* those as env and printenv show them: BASH_FUNC_name%%=() {  body, the body as declare -f prints it with each line's indent one space (bash 5.2) */
+  var T=fnInherit();
+  return Object.keys(T).sort().map(function(k){var L=fnText(k,T[k]);return ['BASH_FUNC_'+k+'%%','() '+L[1]+L.slice(2).map(function(l){return l.replace(/^\s+/,' ')}).join('\n')]});
+}
+function fnFresh(bash,fn){ /* fn as a new process of bash (true) or dash: bash brings in the functions exported to it, dash none (but passes them on) */
+  var was=FNS,ew=FNENV,inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh;fn();queue(function(){FNS=was;FNENV=ew},true);
 }
 function fnBad(m){ /* what the shell says of a definition that does not read: the token it did not expect ('end': not all there yet), or null */
   var body=m[2].replace(/^\s+/,''),w=(/^[^\s;&|<>()]+|^\S/.exec(body)||[''])[0];
@@ -2529,12 +2536,12 @@ function fnCall(F,words){ /* xec.c FUNCTION, bash's execute_function, dash's eva
   if(DASH&&FNDEPTH>=1000){failed(bashAt()+'Maximum function recursion depth (1000) reached',2);return} /* eval.c evalfun: an error, back to the prompt */
   if(bashy()){
     var nest=parseInt(ENV.FUNCNEST,10);
-    if(nest>0&&FNDEPTH>=nest){failed(bashAt()+name+': maximum function nesting level exceeded ('+nest+')');return} /* the whole line goes */
+    if(nest>0&&FNDEPTH>=nest){FNFR.forEach(function(fr){fr.stuck=true});failed(bashAt()+name+': maximum function nesting level exceeded ('+nest+')');return} /* the whole line goes; bash 5.2 jumps back to the top without popping its function contexts: FUNCNAME keeps those calls, their local variables keep their values, and the count starts again */
     if(FNDEPTH>=BASHDEEP){fnCrash();return}
   }
   FNDEPTH++;ARGS=[was[0]].concat(words.slice(1));FNFR.push({name:name,keep:Object.create(null)});
   if(F.sub!==undefined)runSub(F.sub);else runBlock(F.tree||treeOf([F.body])||[]);
-  queue(function(){FNDEPTH--;ARGS=was;fnUnlocal(FNFR.pop());if(LOOP==='return')LOOP=null},2);
+  queue(function(){FNDEPTH--;ARGS=was;if(FNFR.length&&!FNFR[FNFR.length-1].stuck)fnUnlocal(FNFR.pop());if(LOOP==='return')LOOP=null},2);
 }
 function fnCrash(){ /* bash with no FUNCNEST: the calls go on until its stack runs out, and the process dies of SIGSEGV. One the shell waits for: the
                        shell that started it says so (status 139); the login shell itself: the session ends, with nothing said */
@@ -3930,7 +3937,7 @@ function runPipeline(stages){
         if(toGlass)SINK=ERRSINK!==GLASS?ERRSINK:null; /* wherever errors go now: sh x 2>e, with echo y >&2 in x */
         else if(sink)SINK=sink;
       }
-      if(sink&&!last&&st.out===null&&!st.closed){sink.cap=PIPEMAX;sink.pipe=newPipe(pipeReader(stages,i+1));sink.fed=sink.fedc=0} /* what the next stage reads */
+      if(sink&&!last&&st.out===null&&!st.closed){sink.cap=PIPEMAX;sink.pipe=newPipe(pipeReader(stages,i+1,!keepSink));sink.fed=sink.fedc=0} /* what the next stage reads */
       if(st.e2o&&st.e2oFirst&&st.out!==null)ERRSINK=last?keepSink||GLASS:epipe=[]; /* 2>&1 >f: errors where the output was before >f */
       else if(st.e2o||st.both)ERRSINK=SINK||GLASS;else if(errs)ERRSINK=errs;
       if(pipe)STDIN=pipe;
@@ -3940,6 +3947,7 @@ function runPipeline(stages){
       if(st.sub!==undefined){if(!st.group)runSub(st.sub);else if(stages.length>1)runSub(st.sub,st.sub.split('\n'));else runGroup(st.sub);return}
       if(st.cond!==undefined){condRun(st.cond);return}
       if(st.arith!==undefined){var av=arithRun(st.arith,'((');STATUS=av===null||av===BigInt(0)?1:0;return}
+      var sfh=stages.length>1&&PROFILE.bash&&fnHead(st.src);if(sfh&&sfh[2].trim()&&!fnBad(sfh)){fnDefine([sfh[0],sfh[1],fnOrig(sfh)]);return} /* name() { list } as a command of a pipeline: defined in that command's process only */
       var nm=markNode(st.words[0]);
       if(nm&&nm.len===(st.words[0]||'').length){if(STDIN){var cp=STDIN.slice();cp.open=STDIN.open;STDIN=cp}runStmt(nm.node);return} /* its reads take the lines in turn, the last one perhaps with no newline */
       var k=0;
@@ -3968,7 +3976,8 @@ function runPipeline(stages){
       if(!ok)return;
       if(st.out!==null&&sink&&!st.glass)writeFile(st.out,sink,true);
       if(st.err!==null&&errs)writeFile(st.err,errs,true);
-      pipe=epipe||(st.out!==null||st.glass||st.closed?[]:sink);
+      if(sink&&sink.pipe&&sink.pipe.r.live){pipeDrain(sink);pipe=[]} /* head has shown what it reads as it came: it has nothing more to say */
+      else pipe=epipe||(st.out!==null||st.glass||st.closed?[]:sink);
       SINK=keepSink;STDIN=keepIn;ERRSINK=keepErr;
     },2); /* 2: in a killed job too, so that what it wrote stays in the file */
   });
@@ -5021,20 +5030,23 @@ function over(was){return was==='break'||was==='exit'||was==='stop'||was==='abor
 var PIPEMAX=65536,PIPEBUF=4096; /* PIPEMAX: the writes a pipe takes from a loop before the loop's process is ended (memory stays bounded).
    PIPEBUF: the bytes a pipe holds before the writer has to wait for its reader (V7's and 4.3BSD's pipe size), so a reader
    is taken to read once that much waits for it: a short loop is done before head has even started, as it usually is on the real systems */
-function pipeReader(stages,i){ /* what the command at stages[i] does with the pipe into it: {done, take(text, part)}, or null when it reads all of it.
+function pipeReader(stages,i,tty){ /* what the command at stages[i] does with the pipe into it: {done, take(text, part)}, or null when it reads all of it.
                                   part: a piece of a line that has no newline yet (echo -n), which a line reader does not count as a line
                                   head -5 or read: they stop reading and exit, and the loop's next write gets SIGPIPE; cat, grep, tr
                                   and tee pass what they read on, and stop once their own pipe's reader has */
   var st=stages[i],w=st&&st.words,gone={done:true,take:function(){}};
   if(!st||st.sub!==undefined||!w.length||markNode(w[0]))return null;
   if(st.in!==null||st.here!==undefined)return gone; /* it reads a file instead */
-  function lines(n,bytes){var r={done:n<=0,take:function(l,part){if((n-=(bytes?l.length:0)+(part?0:1))<=0)r.done=true}};return r}
+  function lines(n,bytes,live){var r={done:n<=0,live:live,take:function(l,part){
+    if(live&&!r.done){var cut=bytes&&l.length+(part?0:1)>n,t=cut?l.slice(0,n):l;typeLine(t,null,null,{glass:true,open:!!part||cut})} /* head writes each line as it reads it, to the terminal */
+    if((n-=(bytes?l.length:0)+(part?0:1))<=0)r.done=true}};return r}
   if(w[0]==='read')return lines(1);
   if(w[0]==='head'){
     if(!has(CMDS,'head'))return gone; /* V7 has none */
     if(!PH.headArgs)return null;
     var o=PH.headArgs(w.slice(1));
-    return o.err||o.F.some(function(x){return x.f!=='-'||!PROFILE.bash})?gone:o.c!==null?o.c<0?null:lines(o.c,true):o.n<0||o.z?null:lines(o.n); /* -z: its lines end at a NUL */
+    var live=tty&&i===stages.length-1&&st.out===null&&!st.closed&&!st.glass&&!st.e2o&&!st.both&&!o.v&&o.F.length<2; /* the last command, its output the terminal */
+    return o.err||o.F.some(function(x){return x.f!=='-'||!PROFILE.bash})?gone:o.c!==null?o.c<0?null:lines(o.c,true,live):o.n<0||o.z?null:lines(o.n,false,live); /* -z: its lines end at a NUL */
   }
   var ops=w.slice(1).filter(function(x){return x.charAt(0)!=='-'||x==='-'}),pass,fl,re;
   if(w[0]==='cat'||w[0]==='tee'||w[0]==='tr')pass=function(){return true};
@@ -5047,7 +5059,7 @@ function pipeReader(stages,i){ /* what the command at stages[i] does with the pi
   }
   else return null;
   if(w[0]!=='tee'&&w[0]!=='tr'&&ops.some(function(x){return x!=='-'}))return gone; /* cat f, grep x f: they read their files */
-  var down=i<stages.length-1&&st.out===null&&!st.closed&&!st.glass?pipeReader(stages,i+1):null;
+  var down=i<stages.length-1&&st.out===null&&!st.closed&&!st.glass?pipeReader(stages,i+1,tty):null;
   if(!down)return null;
   var p=newPipe(down),buf='',r={done:false,take:function(l,part){ /* its write after its reader went: SIGPIPE */
       if(re){if(part){buf+=l;return}l=buf+l;buf='';if(!pass(l))return} /* grep looks at whole lines */
@@ -5056,6 +5068,10 @@ function pipeReader(stages,i){ /* what the command at stages[i] does with the pi
   return r;
 }
 function newPipe(r){return r&&{r:r,q:[],n:0,gone:false}}
+function pipeDrain(S){ /* the writer has ended: its reader reads the rest, what waits in the pipe and what it wrote since */
+  var p=S.pipe;pipeTake(p);
+  for(;S.fed<S.length&&!p.r.done;S.fed++){p.r.take(S[S.fed].slice(S.fedc),S.fed===S.length-1&&!!S.open);S.fedc=0}
+}
 function pipeWrite(p,l,part){ /* false: the reader has gone, and the writer gets SIGPIPE. part: no newline after it yet */
   if(p.gone)return false;
   p.q.push([l,part]);p.n+=l.length+(part?0:1);
