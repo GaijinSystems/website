@@ -326,13 +326,29 @@ function newMode(spec,m){ /* the mode string m after spec, or null when spec is 
 }
 
 var POSIXCL={alpha:'A-Za-z',digit:'0-9',alnum:'0-9A-Za-z',upper:'A-Z',lower:'a-z',space:' \\t\\n\\r\\f\\v',blank:' \\t',punct:'!-\\/:-@\\[-`{-~',print:' -~',graph:'!-~',cntrl:'\\x00-\\x1f\\x7f',xdigit:'0-9A-Fa-f'};
+var GREPLONG=['basic-regexp:0G','extended-regexp:0E','fixed-regexp:0F','fixed-strings:0F','perl-regexp:0P','after-context:1A','before-context:1B','binary-files:1binary-files','byte-offset:0b','context:1C',
+  'color:2color','colour:2color','count:0c','devices:1D','directories:1d','exclude:1exclude','exclude-from:1exclude-from','exclude-dir:1exclude-dir','file:1f','files-with-matches:0l','files-without-match:0L',
+  'group-separator:1group','help:0help','include:1include','ignore-case:0i','no-ignore-case:0no-ignore-case','initial-tab:0T','label:1label','line-buffered:0line-buffered','line-number:0n','line-regexp:0x',
+  'max-count:1m','no-filename:0h','no-group-separator:0group','no-messages:0s','null:0Z','null-data:0z','only-matching:0o','quiet:0q','recursive:0r','dereference-recursive:0R','regexp:1e','invert-match:0v',
+  'silent:0q','text:0a','binary:0U','unix-byte-offsets:0u','version:0V','with-filename:0H','word-regexp:0w']; /* grep 3.11's long_options, in its order: name, no/required/optional argument, what it stands for */
+function grepLong(x){ /* glibc's getopt_long on a --word: the option (the whole name, or a prefix of only one, or of several that are the same), or null with what is wrong in .err */
+  var eq=x.indexOf('='),nm=x.slice(2,eq<0?undefined:eq),T=GREPLONG.map(function(s){var k=s.indexOf(':');return {name:s.slice(0,k),arg:+s.charAt(k+1),val:s.slice(k+2)}});
+  var hit=T.filter(function(o){return o.name===nm})[0],P0=T.filter(function(o){return o.name.indexOf(nm)===0});
+  if(!hit&&P0.length){hit=P0[0];var amb=P0.filter(function(o){return o.arg!==hit.arg||o.val!==hit.val});
+    if(amb.length)return {err:"option '"+x+"' is ambiguous; possibilities:"+[hit].concat(amb).map(function(o){return " '--"+o.name+"'"}).join('')}}
+  return hit?{name:hit.name,arg:hit.arg,val:hit.val,v:eq<0?undefined:x.slice(eq+1)}:null;
+}
 function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters, its patterns (GNU's -e and -f; else the first word of rest) and its files. null: it has said what is wrong (quiet: said nothing) */
-  var fl=flags(w),rest=w.filter(function(x){return x.charAt(0)!=='-'||x==='-'&&P.profile.bash}),pats=null,max=-1; /* GNU's - : its input */
+  var fl=flags(w),rest=w.filter(function(x){return x.charAt(0)!=='-'||x==='-'&&P.profile.bash}),pats=null,max=-1,ctx={A:-1,B:-1,C:-1},gsep='--'; /* GNU's - : its input. ctx: -A, -B and -C (or -NUM), -1 when not given; gsep: what goes between groups of lines */
   if(P.profile.bash){ /* GNU's getopt: options anywhere before --; -e PATTERNS and -f FILE, as often as you like, and then every other word is a file */
     fl='';rest=[];
     var no=function(t){if(quiet)return;P.typeLine('grep: '+t,'err');P.typeLine('Usage: grep [OPTION]... PATTERNS [FILE]...','err');P.typeLine("Try 'grep --help' for more information.",'err');P.queue(function(){P.status(2)})};
+    var bad=function(v){if(!quiet){P.typeLine('grep: '+v+': invalid context length argument','err');P.queue(function(){P.status(2)})}};
     var add=function(c,v){
       if(c==='e'){pats=(pats||[]).concat(v.split('\n'));return true}
+      if(/[ABC]/.test(c)){ /* context_length_arg: a decimal number (strtoimax's spaces and sign before it) and no more, not below 0; one too big for intmax_t is as good as the largest */
+        if(!/^[ \t\n\v\f\r]*[-+]?\d+$/.test(v)||/^[ \t\n\v\f\r]*-0*[1-9]/.test(v)){bad(v);return false}
+        ctx[c]=parseInt(v,10);return true}
       if(c==='m'){if(!/^\s*[-+]?\d+$/.test(v)){if(!quiet){P.typeLine('grep: invalid max count','err');P.queue(function(){P.status(2)})}return false}max=+v;return true} /* -m NUM: GNU's, a negative one is no limit */
       var n=P.find(v);
       if(!n||n.type==='d'||n.prot||!P.may(n,'r')){if(!quiet){P.typeLine('grep: '+v+': '+(!n?P.why(v,true):n.type==='d'?'Is a directory':'Permission denied'),'err');P.queue(function(){P.status(2)})}return false}
@@ -340,13 +356,24 @@ function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters
       return true;
     };
     for(var i=0;i<w.length;i++){
-      var x=w[i],m=/^--(regexp|file|max-count)(?:=([\s\S]*))?$/.exec(x);
+      var x=w[i],m=/^--./.test(x)?grepLong(x):null;
       if(x==='--'){rest=rest.concat(w.slice(i+1));break}
-      if(m){var v=m[2]!==undefined?m[2]:w[++i];if(v===undefined){no("option '--"+m[1]+"' requires an argument");return null}if(!add(m[1].charAt(0)==='r'?'e':m[1].charAt(0),v))return null;continue}
+      if(m&&m.err){no(m.err);return null}
+      if(m&&/^([ABCefm]|group)$/.test(m.val)){ /* --group-separator=SEP, and --no-group-separator for none */
+        if(!m.arg){if(m.v!==undefined){no("option '--"+m.name+"' doesn't allow an argument");return null}gsep=null;continue}
+        var v=m.v!==undefined?m.v:w[++i];if(v===undefined){no("option '--"+m.name+"' requires an argument");return null}
+        if(m.val==='group')gsep=v;else if(!add(m.val,v))return null;
+        continue;
+      }
       if(/^-[^-]/.test(x)){
-        for(var j=1;j<x.length;j++){
+        for(var j=1,dig='';j<x.length;j++){
           var c=x.charAt(j);
-          if(c!=='e'&&c!=='f'&&c!=='m'){fl+=c;continue}
+          if(/\d/.test(c)){ /* -NUM, the digits together in one word: -C NUM; leading zeros dropped, and too many said with ... after them */
+            if(dig==='0')dig='';
+            if(dig.length===21){bad(dig+'...');return null}
+            dig+=c;ctx.C=parseInt(dig,10);continue}
+          dig='';
+          if(!/[efmABC]/.test(c)){fl+=c;continue}
           var val=j+1<x.length?x.slice(j+1):w[++i];
           if(val===undefined){no("option requires an argument -- '"+c+"'");return null}
           if(!add(c,val))return null;
@@ -358,7 +385,7 @@ function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters
     }
     if(pats)rest.unshift(null); /* the files are all the words */
   }
-  return {fl:fl,rest:rest,pats:pats,max:max};
+  return {fl:fl,rest:rest,pats:pats,max:max,A:ctx.A<0?ctx.C:ctx.A,B:ctx.B<0?ctx.C:ctx.B,sep:gsep}; /* -A and -B before -C, whichever came first */
 }
 function ereBre(p){ /* GNU's -E: an extended expression as the same thing in GNU's basic syntax, which greSrc reads: ( ) | + ? { } are the
                       operators and \( \) \| \+ \? \{ \} the characters themselves, the other way round from the basic ones; [ ] as it is */
@@ -409,10 +436,16 @@ function grepAlts(re){ /* -o prints the longest of the alternatives that match w
   if(!BREF.test(re.source))return A.length>200?null:A.map(function(a){return P.safeRe(a,f)});
   return A.length>16?null:A.map(function(a,k){return P.safeRe(A.map(function(b,i){return i===k?b:'(?!)'+b}).join('|'),f)});
 }
+function irixIll(w){ /* SVR3's grep.c, as IRIX 4.0.5's grep(1) lists: getopt(argc, argv, "blcnsvi"); each other letter before the pattern
+                       is libc's "illegal option", and then grep gives its usage line and status 2. The letters it does not know */
+  var o=[];
+  if(P.profile.irix)for(var i=0;i<w.length&&w[i]!=='--'&&/^-./.test(w[i]);i++)for(var j=1;j<w[i].length;j++)if('blcnsvi'.indexOf(w[i].charAt(j))<0)o.push(w[i].charAt(j));
+  return o;
+}
 P.grepPlan=function(w){ /* for the shell, which works out what a grep in a pipe lets through: its letters, files and which lines, as grep itself reads them; null where grep would only complain */
-  var o=grepOpts(w,true);
+  var o=irixIll(w).length?null:grepOpts(w,true);
   if(!o||!o.rest.length)return null;
-  try{var g=grepSet(o);return {re:g.re,test:function(l){return g.re.test(l)&&(!g.also||g.also.test(l))},fl:o.fl,files:o.rest.slice(1)}}catch(e){return null}
+  try{var g=grepSet(o);return {re:g.re,test:function(l){return g.re.test(l)&&(!g.also||g.also.test(l))},fl:o.fl,files:o.rest.slice(1),ctx:o.A>=0||o.B>=0}}catch(e){return null}
 };
 function reShift(src,off){ /* a RegExp source's backreferences moved on by off groups, and how many groups it has */
   var o='',n=0,cl=false;
@@ -508,6 +541,8 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     '-h   do not print filename headers with output lines.']:[])];
 },function(a,raw,words){
   if(P.profile.v7||P.profile.bsd43){v7grep(words.slice(1));return}
+  var ill=irixIll(words.slice(1));
+  if(ill.length){ill.forEach(function(c){P.typeLine(words[0]+': illegal option -- '+c,'err')});P.typeLine('Usage: grep -blcnsvi pattern file . . .','err');P.queue(function(){P.status(2)});return}
   var o=grepOpts(words.slice(1),false),re;
   if(!o)return;
   var fl=o.fl,rest=o.rest,pats=o.pats;
@@ -557,19 +592,19 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     if(!F.length){P.status(1);return} /* nothing to read in the folders: no match */
   }
   var all=only?P.safeRe(set.out.source,re.flags+'g'):null,alts=only&&gnu?grepAlts(set.out):null,also=set.also,v=/v/.test(fl),num=/n/.test(fl),cnt=/c/.test(fl); /* all: each line's exec runs to its null, which leaves lastIndex at 0 for the next */
+  /* GNU's context (-A, -B, -C): the lines after and before each selected one, with - where : would be; -- (or --group-separator's)
+     between groups that do not touch, in a file or from one file to the next, once there is any -A, -B or -C, even of 0. After
+     -m's last line its lines after are printed all the same, matching or not. Not with -c, -l, -L or -q. -b: the byte offset of
+     the line, or with -o of the part (grep.c 3.11: prtext, prpending, print_line_head) */
+  var ctx=gnu&&!cnt&&!names&&!quiet&&(o.A>=0||o.B>=0),after=ctx?Math.max(o.A,0):0,before=ctx?Math.max(o.B,0):0,byt=gnu&&/b/.test(fl),used=false;
+  function u8(s){var n=0;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);if(c<128)n++;else if(c<2048)n+=2;else if(c>=0xd800&&c<0xdc00&&/[\udc00-\udfff]/.test(s.charAt(i+1))){n+=4;i++}else n+=3}return n}
   function scan(L,name){
-    var hits=[],n=0,pre=name!==undefined&&many?name+':':'';
-    for(var i=0;i<L.length&&n!==max;i++){
-      var l=L[i];
-      var hit=re.test(l)&&(!also||also.test(l));
-      if((re.overflow||also&&also.overflow)&&gnu){dead=true;break}
-      if(hit===v)continue;
-      n++;
-      if(quiet&&gnu||names)break;
-      var at=pre+(num?(i+1)+':':'');
-      if(!only){hits.push(at+l);continue}
-      if(v)continue; /* -v -o: the lines that do not match have no matching part to print */
-      var ovf=false;
+    var hits=[],n=0,pre=name!==undefined&&many?name:null,last=-1,pend=0,off=0,offs=[];
+    if(byt)for(var k=0;k<L.length;k++){offs.push(off);off+=u8(L[k])+1}
+    function head(i,sep,at){return (pre!==null?pre+sep:'')+(num?(i+1)+sep:'')+(byt?offs[i]+(at?u8(L[i].slice(0,at)):0)+sep:'')}
+    function ctxLine(i){if(!only)hits.push(head(i,'-')+L[i]);else if(v)parts(i,'-')} /* -o: a line about it prints its matching parts only where they are what -v leaves out */
+    function parts(i,sep){ /* -o: each matching part of line i on its own line */
+      var l=L[i],ovf=false;
       if(alts){ /* each alternative's next match from where the last one printed ended, looked for again only once that is passed: the leftmost start, and the longest there */
         for(var pos=0,nx=alts.map(function(){return -1}),ln=[];pos<=l.length&&!ovf;){
           var st=Infinity,len=0;
@@ -579,15 +614,32 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
           }
           if(st===Infinity)break;
           if(!len){pos=st+1;continue} /* an empty one is not printed */
-          hits.push(at+l.substr(st,len));pos=st+len;
+          hits.push(head(i,sep,st)+l.substr(st,len));pos=st+len;
         }
       }
-      else for(var m;(m=all.exec(l));){if(!m[0]){all.lastIndex++;continue}hits.push(at+m[0])} /* each match on its own line; an empty one is not printed. exec's null leaves lastIndex at 0 */
-      if((all.overflow||ovf)&&gnu){dead=true;break}
+      else for(var m;(m=all.exec(l));){if(!m[0]){all.lastIndex++;continue}hits.push(head(i,sep,m.index)+m[0])} /* each match on its own line; an empty one is not printed. exec's null leaves lastIndex at 0 */
+      if((all.overflow||ovf)&&gnu)dead=true;
     }
+    for(var i=0;i<L.length&&n!==max&&!dead;i++){
+      var l=L[i];
+      var hit=re.test(l)&&(!also||also.test(l));
+      if((re.overflow||also&&also.overflow)&&gnu){dead=true;break}
+      if(hit===v){if(pend&&last===i){ctxLine(i);last++;pend--}continue}
+      n++;
+      if(quiet&&gnu||names)break;
+      var from=Math.max(last<0?0:last,i-before);
+      if(ctx&&used&&from!==last&&o.sep!==null)hits.push(o.sep);
+      for(;from<i;from++)ctxLine(from);
+      last=i+1;pend=after;used=true;
+      if(!only){hits.push(head(i,':')+l);continue}
+      if(v)continue; /* -v -o: the lines that do not match have no matching part to print */
+      parts(i,':');
+      if(dead)break;
+    }
+    for(;pend&&!dead&&last<L.length;last++,pend--)ctxLine(last); /* after -m's last */
     total+=n;
     if(names){if(!quiet&&!n===(names==='L'))P.typeLine(name===undefined?'(standard input)':name)}
-    else if(!quiet&&!(dead&&cnt)){if(cnt)P.typeLine(pre+n);else P.say(hits)}
+    else if(!quiet&&!(dead&&cnt)){if(cnt)P.typeLine((pre!==null?pre+':':'')+n);else P.say(hits)}
     if(dead){P.typeLine('grep: memory exhausted','err');stop=true} /* the matcher's budget spent (regexec's REG_ESPACE): GNU's xalloc_die, after what it has printed */
     return n;
   }

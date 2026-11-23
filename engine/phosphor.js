@@ -5053,7 +5053,7 @@ function pipeReader(stages,i,tty){ /* what the command at stages[i] does with th
   else if(w[0]==='grep'&&PH.grepPlan){ /* the lines it prints */
     var g=PH.grepPlan(w.slice(1));
     if(!g)return gone; /* it only complains, and reads nothing */
-    if(/[co]/.test(g.fl))return null;
+    if(/[cob]/.test(g.fl)||g.ctx)return null; /* what it counts, cuts out, numbers by bytes or prints around a line is its own */
     re=g.re;fl=g.fl;ops=g.files;
     pass=function(l){return g.test(l)!==/v/.test(fl)};
   }
