@@ -556,7 +556,7 @@ var PROFILE=(function(){
     else if((m=hd.match(/^command\s*:\s*([^|]+?)\s*(?:\|\s*(.*))?$/i))){
       var names=list(m[1]);
       if(!names.length)return;
-      P.commands=P.commands.filter(function(c){return !c.names.some(function(n){return names.indexOf(n)>=0})});
+      P.commands=P.commands.filter(function(c){return c.site!==sc.site||!c.names.some(function(n){return names.indexOf(n)>=0})}); /* the site's pages and a machine's commands apart */
       P.commands.push({names:names,help:up(fill(m[2]||'')),body:body,site:sc.site});
     }
     else if((m=hd.match(/^file\s*:\s*(\S+)$/i)))P.files.push({name:m[1],body:body});
@@ -1676,8 +1676,8 @@ function page(names,what,syn,desc,bugs,sec){
   names.forEach(function(n){MAN[n]=p});
   return p;
 }
-/* the site's text commands (== command: ==): the terminal answers them on every machine, so SET-UP's HELP page lists them
-   apart on the machines that have man, and their manual pages say so. A word with a program file is the machine's. */
+/* the terminal's own commands (terminal: true, with no program file) are listed apart on SET-UP's HELP page on the machines
+   that have man, and their manual pages say so. A word with a program file is the machine's. */
 var TERMSAYS='the terminal answers this, not the machine.',OWN=Object.create(null);
 function install(n,fn,noh,own){ /* later definitions of the same name win */
   CMDS[n]=fn;NOH[n]=noh;delete PATHS[n];
@@ -1696,24 +1696,23 @@ PH.defs.forEach(function(d){
   var man=typeof d.man==='function'?d.man(PROFILE):d.man; /* a page may differ by machine: given the profile */
   if(man)page(names,man.what||'',man.syn||names[0],own?(man.desc||[]).concat(['',TERMSAYS]):man.desc,man.bugs,man.sec);
 });
-/* Text commands (== command: NAME ==). They cannot take the name of a core command while
-   it is running; switch it off first ("commands: -mail") and yours takes its place.
-   "commands: -name" also removes the machine's text commands (sudo), but never the site's:
-   to remove one of yours, delete it. */
+/* A machine's text commands (== command: NAME == in its own files, such as sudo). They never take the name of a core
+   command, and "commands: -name" removes them. The site's own == command: == sections are not typed at all: they are
+   SET-UP's pages (f6), and the word is the machine's, as if they were not there. */
 var RESERVED=[];
 PH.defs.forEach(function(d){if(d.core&&d.names&&d.names[0])RESERVED.push(d.names[0])});
 PROFILE.commands.forEach(function(c){
+  if(c.site)return;
   var n=c.names.filter(function(x){
     var off=PROFILE.off.indexOf(x)>=0;
-    if(RESERVED.indexOf(x)>=0&&!off)return false;
-    return c.site||!off;
+    return !off&&RESERVED.indexOf(x)<0;
   });
   if(!n.length)return;
   var fn=function(){say(c.body)};
-  n.forEach(function(x){install(x,fn,false,c.site);delete MAN[x]}); /* replaces any built-in of that name, its manual page and program file too */
+  n.forEach(function(x){install(x,fn,false,false);delete MAN[x]}); /* replaces any built-in of that name, its manual page and program file too */
   if(c.help){
     HELP.push([n[0],c.help]);
-    page(n,c.help.toLowerCase(),n[0],[c.help.toLowerCase()+'.'].concat(c.site?['',TERMSAYS]:[])); /* a page made from the help text */
+    page(n,c.help.toLowerCase(),n[0],[c.help.toLowerCase()+'.']); /* a page made from the help text */
   }
 });
 Object.keys(PROFILE.man).forEach(function(k){ /* == man: NAME == sections */
@@ -1904,11 +1903,13 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   helpLines:function(){
     var H=HELP.slice(),man=has(CMDS,'man'),split=!PROFILE.noUnix; /* the other machines' help is all the terminal's */
     H.sort(function(a,b){return a[0].toLowerCase()<b[0].toLowerCase()?-1:1}); /* alphabetical */
-    function rows(L){return L.map(function(h){return ['  '+h[0].padEnd(13)+' '+h[1],'',{hang:16}]})} /* wraps under its description */
-    var own=H.filter(function(h){return split&&has(OWN,h[0])});
+    function rows(L){return L.map(function(h){return [('  '+h[0].padEnd(13)+' '+h[1]).replace(/ +$/,''),'',{hang:16}]})} /* wraps under its description */
+    var own=H.filter(function(h){return split&&has(OWN,h[0])}),P6=suPages(); /* and the site's own pages, which are not typed */
     return ['commands:'].concat(rows(H.filter(function(h){return own.indexOf(h)<0})),
-      own.length?['',"the owner's, not the machine's:"]:[],rows(own),
-      man?['',['man name for details, or name '+(PROFILE.bash?'--help':'-h')+'.','dim']]:[]);
+      own.length?['',"the terminal's, not the machine's:"]:[],rows(own),
+      man?['',['man name for details, or name '+(PROFILE.bash?'--help':'-h')+'.','dim']]:[],
+      P6.length?['',"the site's own pages (f6"+(P6.length>1?', more for the next':'')+'):']:[],
+      rows(P6.map(function(c){return [c.names[0],c.help]})));
   },
   mailLines:function(){ /* the letter is the whole == mail == section; the engine only adds the From line */
     if(!PROFILE.mail.length)return ['No mail.'];
@@ -6103,8 +6104,8 @@ function suSettings(){ /* the rows: label, hotkey, values, what is in use, what 
     set:function(v){PH.teletypeMode(v==='on')},what:'Model 33 on this machine'});
   return R;
 }
-function suPages(){ /* the site's own text commands that help lists: f6 */
-  return PROFILE.commands.filter(function(c){return c.site&&c.help&&has(CMDS,c.names[0])});
+function suPages(){ /* the site's own == command: == sections, every one, by its first name: f6 */
+  return PROFILE.commands.filter(function(c){return c.site});
 }
 function suLabels(){ /* the eight keys: [label, what it does, available, lit, one of a group (f6, f7), what it is] */
   var P6=suPages(),K7=PH.setupKeys,C=PH.connectList();
@@ -6116,7 +6117,7 @@ function suLabels(){ /* the eight keys: [label, what it does, available, lit, on
     ['SOURCE',function(){suPage('SOURCE',PH.sourceLines())},true]
   ];
   L.forEach(function(x){x[3]=SU.on===x[0]});
-  L.push(suGroup(5,P6.map(function(c){return {label:c.names[0].toUpperCase(),run:function(){suPage(c.names[0].toUpperCase(),c.body)}}})));
+  L.push(suGroup(5,P6.map(function(c){return {label:c.names[0].toUpperCase(),help:c.help,run:function(){suPage(c.names[0].toUpperCase(),c.body)}}})));
   L.push(suGroup(6,K7.map(function(k){return {label:k.label,help:suHelpOf(k),run:function(){suMachineKey(k)}}})));
   L.push(['DEFAULTS',suDefaults,true,false]);
   return L;

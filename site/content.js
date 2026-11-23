@@ -36,7 +36,7 @@ to reach the operator, write to:
 {email} -> mailto:{email}
 ~
 
-# The source command, in place of the built-in one (switched off with "commands: -source" in site/config.js).
+# SET-UP's SOURCE page on f6 (not typed: at the prompt, source is whatever the machine makes of it).
 == command: source | where to get the source code ==
 this terminal is free software (gnu agpl v3 or later).
 the source code for it, and for every project in the letter, is at:
