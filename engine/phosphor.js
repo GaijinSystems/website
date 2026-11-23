@@ -1038,6 +1038,26 @@ function showPrompt(p,mode){
   if(TELE.on){ttStrikes(bufNode.previousSibling.data);bufNode.data=shownBuf()} /* typeahead, echoed from where the prompt leaves the carriage */
   else renderBuf(); /* typeahead with the caret moved back: the cursor where it is */
   out.appendChild(d);trim(out,240);term.classList.add('idle');scrollBottom();
+  if(LATE.length&&MODE==='shell')late(d);
+}
+var LATE=[]; /* what a process that outlived its command writes once the shell's prompt is out (afterPrompt) */
+function afterPrompt(lines){ /* lines (lines.open: no newline after the last) from a process the command left behind, as a forked child that
+                                outlives its parent: the shell has already put out its next prompt when they come, so they go on in the prompt's
+                                line, after it, and the reading goes on at the start of a bare line below, no prompt before it
+                                (the shell does not know the terminal has been written on) */
+  LATE.push(lines);
+}
+function late(d){
+  var L=[].concat.apply([],LATE),open=!!LATE[LATE.length-1].open;LATE=[];
+  if(!L.length)return;
+  L.forEach(function(l,i){
+    var t=UP(lineOf(l)[0]);
+    if(!i){d.insertBefore(document.createTextNode(t),bufNode);return} /* straight after the prompt; anything typed ahead goes on below */
+    var n=document.createElement('div');n.className='line';n.appendChild(document.createTextNode(t));out.appendChild(n);d=n;
+  });
+  if(!open){var n=document.createElement('div');n.className='line';out.appendChild(n);d=n}
+  d.appendChild(bufNode);d.appendChild(cursor);d.appendChild(bufTail);
+  renderBuf();trim(out,240);scrollBottom();
 }
 var promptFn=null; /* a machine whose prompt changes as you go */
 function prompt(p,mode){queue(function(){psubGone();return ttFree(function(){shellPrompt(p,mode)})},true)}
@@ -1604,12 +1624,12 @@ function writeFile(p,lines,append,hop){ /* false if it cannot be written */
   if(bsize(L)>DISK){ /* what fits goes in, and the rest is lost, the way a full disk did it */
     for(var i=0,n=0;n+lineOf(L[i])[0].length+1<=DISK;i++)n+=lineOf(L[i])[0].length+1;
     L=L.slice(0,i);L.open=false;
-    typeLine(diskFull(),'err');
+    sayFull(undefined,abs);
   }
   if(!ex)ex=put(abs,'f',{body:L,owner:ST.user,date:now(),mode:newMode('f')});
   else{ex.body=L;ex.size=0;ex.date=now();delete ex.raw} /* raw: the bytes an encrypting ed wrote (commands/ed.js), no longer them */
   if(raw){var RL=L.map(function(l){return lineOf(l)[0]});RL.open=L.open;ex.raw=joinLines(RL);ex.body=RL} /* data: its bytes, read back as they were written */
-  WROTE.set(ex,{by:CURRENT,at:++WROTE.n}); /* who wrote it last: the disk-full message names them */
+  WROTE.set(ex,{by:CURRENT,at:++WROTE.n,path:abs}); /* who wrote it last: the disk-full message names them */
   return true;
 }
 function newMode(type){ /* what creat(2) and mkdir make on V7: 0666 or 0777 less the umask (undefined elsewhere: modeOf's own) */
@@ -1619,25 +1639,62 @@ function newMode(type){ /* what creat(2) and mkdir make on V7: 0666 or 0777 less
   return o;
 }
 var WROTE=new WeakMap();WROTE.n=0;
-function diskFull(by){ /* by: the program whose write did not fit (else the command now) */
+function diskFull(by,path){ /* the lines a write that did not fit gets. by: the program whose write it was (else the command now); path: the file */
   if(by===undefined)by=CURRENT;
-  return PROFILE.diskFull||(PROFILE.dcl?'%SYSTEM-F-EXDISKQUOTA, disk quota exceeded':PROFILE.dos?'Insufficient disk space':
-    PROFILE.perror||PROFILE.csh||PROFILE.bash?(by?by+': ':'')+'write error: No space left on device':'no space on dev 6/0'); /* V7's kernel (prdev): root on hp0, block major 6 in conf/c.c */
+  if(PROFILE.diskFull)return PROFILE.diskFull;
+  if(PROFILE.dcl)return '%SYSTEM-F-EXDISKQUOTA, disk quota exceeded';
+  if(PROFILE.dos)return 'Insufficient disk space';
+  var E='No space left on device',nm=path?(path.indexOf(ST.cwd+'/')===0&&ST.cwd!=='/'?path.slice(ST.cwd.length+1):path):''; /* the name as typed, near enough: from here, or from / */
+  if(PROFILE.bash&&by){ /* each GNU program its own words (coreutils 9.7, sed and bash 5.2 under trixie, on a full tmpfs); close_stdout's for the rest */
+    if(/^(cp|mv|install)$/.test(by)&&nm)return by+": error writing '"+nm+"': "+E; /* copy.c */
+    if(by==='tee'&&nm)return 'tee: '+nm+': '+E;
+    if(by==='sort')return "sort: write failed: 'standard output': "+E+'\nsort: write error';
+    if(by==='head')return "head: error writing 'standard output': "+E;
+    if(/^(echo|printf|pwd|type|help|history|jobs|alias|declare|typeset|set|export|times|ulimit|umask|dirs|kill)$/.test(by))return 'bash: '+by+': write error: '+E; /* a builtin's: the shell names itself first */
+    return by+': write error: '+E;
+  }
+  if(B43){ /* 4.3BSD: the kernel's own line on the terminal first (ufs_alloc.c: uprintf("\n%s: write failed, file system is full\n")), then
+              cp's perror of the file and cat's write error; the other programs (sort, tee, the shells' echo) leave it at that (under simh) */
+    var k='\n'+(path&&/^\/usr\//.test(path)?'/usr':'/')+': write failed, file system is full';
+    if(by==='cp'&&nm)return k+'\ncp: '+nm+': '+E;
+    if(by==='cat')return k+'\ncat: write error: '+E;
+    return k;
+  }
+  return PROFILE.perror||PROFILE.csh?(by?by+': ':'')+'write error: '+E:'no space on dev 6/0'; /* V7's kernel (prdev): root on hp0, block major 6 in conf/c.c */
 }
-function bsize(L){ /* a file's size: a byte a character, or the machine's own reckoning of its bytes when it has one (Debian's: UTF-8) */
+function efsDir(N){ /* IRIX's EFS directory (sys/fs/efs_dir.h, as Linux's fs/efs/efs.h reads it): 512-byte blocks, each a 2-byte magic 0xBEEF,
+                       firstused and the count of slots, a byte each, then a byte for each slot (its entry's offset over 2); the entries
+                       packed down from the block's end, each a 4-byte inode (big-endian), a length byte and the name, to an even length.
+                       The blocks, each [names] */
+  var B=[[]],used=4;
+  N.forEach(function(nm){
+    var sz=1+(5+nm.length+1&~1);
+    if(used+sz>512){B.push([]);used=4}
+    B[B.length-1].push(nm);used+=sz;
+  });
+  return B;
+}
+function sayFull(by,path){diskFull(by,path).split('\n').forEach(function(l){typeLine(l,'err')})}
+function bsize(L,raw){ /* a file's size: a byte a character, or the machine's own reckoning of its bytes when it has one (Debian's: UTF-8).
+                          V7, 4.3BSD and IRIX: a character past ASCII is the bytes of its UTF-8, as the terminal sent them and wc -c counts
+                          them; raw: what a program wrote as bytes, a character each */
   var B=PH.debian&&PH.debian.bytesOf;
   if(B&&L.some(function(l){return typeof l==='string'&&/[^\x00-\x7f]/.test(l)})&&L.every(function(l){return typeof l==='string'}))return B(L).length;
-  return L.reduce(function(n,l){return n+lineOf(l)[0].length+1},0)-(L.open&&L.length?1:0);
+  var n=L.reduce(function(n,l){return n+lineOf(l)[0].length+1},0)-(L.open&&L.length?1:0);
+  if(!raw&&(V7M||B43||IRX))L.forEach(function(l){var t=lineOf(l)[0];if(/[^\x00-\x7f]/.test(t))n+=utf8Len(t)-t.length});
+  return n;
 }
+function utf8Len(s){var n=0;for(var i=0;i<s.length;i++){var c=s.charCodeAt(i);if(c<128)n++;else if(c<2048)n+=2;else if(c>=0xd800&&c<0xdc00&&i+1<s.length&&/[\udc00-\udfff]/.test(s.charAt(i+1))){n+=4;i++}else n+=3}return n} /* a lone half of a pair: U+FFFD's three */
 function body(n){return typeof n.body==='function'?n.body():n.body}
 function fsize(n){
   if(n.type==='d'){
+    if(IRX)return 512*efsDir(['.','..'].concat(Object.keys(n.kids))).length; /* EFS: whole 512-byte directory blocks */
     if(!B43)return 16*(Object.keys(n.kids).length+2); /* V7's: a 16-byte slot for each name, . and .. too */
     var b=['.','..'].concat(Object.keys(n.kids)).reduce(function(t,k){return t+8+((k.length+4)&~3)},0); /* 4.3BSD's file system (dir.h DIRSIZ): 8 bytes and the name, to a multiple of 4, in whole 512-byte blocks (DIRBLKSIZ) */
     return 512*Math.ceil(b/512);
   }
   if(n.dev)return 0;
-  return n.size||(n.body?bsize(body(n)):0);
+  return n.size||(n.body?bsize(body(n),!!n.raw):0);
 }
 function modeOf(n){
   if(n.mode)return n.mode;
@@ -1966,7 +2023,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
-  find:find,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,longRow:longRow,
+  find:find,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
   root:ROOT,fileDate:FD,systemDate:SD,
   ctime:ctime,dateLine:dateLine,short:short,now:now,p2:p2,tz:tz,row:row,manPage:manPage,fill:PROFILE.fill,
   clear:function(){queue(function(){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent=''})},
@@ -4187,7 +4244,7 @@ function bashOpts(name,W,ok,usage,each){ /* a bash builtin's options (internal_g
 }
 function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
   var W=words.slice(1),bash=PROFILE.bash,csh=CSH;
-  function err(m){typeLine(m,'err')}
+  function err(m){m.split('\n').forEach(function(l){typeLine(l,'err')})} /* a line each; dash's kill ends its warnings with a newline of its own (sh_warnx("%s\\n", strerror(errno))), an empty line after */
   function noCtl(){if(SHID===0&&!SCRIPTS)return false;err(csh?SUB?'No job control in subshells.':'No job control in this shell.':'bash: '+name+': no job control');return true}
   if(name==='jobs'){
     var how='',only=null;
@@ -4215,7 +4272,7 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
     if(noCtl())return;
     if(name==='%'){ /* %n is fg, as csh's dofg1 and bash have it */
       var r0=findJob(raw.trim().split(/\s+/)[0],csh?'%job':'fg');
-      if(r0.err)err(r0.err);else if(bash&&r0.job.over)err('bash: fg: job has terminated');else fgJob(r0.job);
+      if(r0.err)err(r0.err);else if(bash&&!DASH&&r0.job.over)err('bash: fg: job has terminated');else fgJob(r0.job);
       return;
     }
     var specs=W.length?W:[undefined];
@@ -4224,7 +4281,7 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
       queue(function(){
         var r=findJob(w,name);
         if(r.err){err(r.err);return}
-        if(bash&&r.job.over){err('bash: '+name+': job has terminated');return} /* start_job: its Done comes before the next prompt */
+        if(bash&&!DASH&&r.job.over){err('bash: '+name+': job has terminated');return} /* start_job: its Done comes before the next prompt. dash's fg prints the job's command and gives its status (jobs.c fgcmd, waitforjob) */
         if(name==='fg')fgJob(r.job);else bgJob(r.job);
       });
     });
@@ -4281,8 +4338,8 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
     return;
   }
   /* kill */
-  var n=15,v7=!bash&&!csh;
-  if(!W.length){err(bash?'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]':csh?'kill: Too few arguments.':'usage: kill [ -signo ] pid ...');if(!csh)queue(function(){STATUS=2});return}
+  var n=15,v7=!bash&&!csh,V7USE=B43?'usage: kill [ -sig ] pid ...\nfor a list of signals: kill -l':'usage: kill [ -signo ] pid ...'; /* /bin/kill's: 4.3BSD's kill.c names the signals as well */
+  if(!W.length){err(bash?'kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l [sigspec]':csh?'kill: Too few arguments.':V7USE);if(!csh)queue(function(){STATUS=2});return}
   var o1=W[0];
   if(bash&&o1==='-L')o1='-l'; /* bash: -L is -l */
   if(o1==='-l'&&DASH){ /* dash's: one name to a line, a number where it has none; kill -l n: the first one's name */
@@ -4321,17 +4378,17 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
   var any=false,bad=false;
   for(var k=0;k<W.length;k++){
     var w=W[k];
-    if(/^%/.test(w)&&!v7){var r=findJob(w,'kill');if(r.err){err(r.err);if(csh)return;bad=true;continue}
+    if(/^%/.test(w)&&!v7){var r=findJob(w,'kill');if(r.err){err(r.err);if(DASH){queue(function(){STATUS=2});return}if(csh)return;bad=true;continue} /* dash's getjob: sh_error, which ends the kill with status 2 */
       if(csh&&sigDo(n)==='stop'&&r.job.state!=='Running'){typeLine(w+': Already stopped');bad=true;continue} /* pkill */
-      if(r.job.over){err(bash?'bash: kill: ('+r.job.pids[0]+') - No such process':w+': No such process');bad=true;continue} /* ended, and not yet said: killpg finds nobody (ESRCH), bash's kill_error and csh's pkill say so */
+      if(r.job.over){err(DASH?bashAt()+'kill: No such process\n':bash?'bash: kill: ('+r.job.pids[0]+') - No such process':w+': No such process');bad=true;continue} /* ended, and not yet said: killpg finds nobody (ESRCH), bash's kill_error and csh's pkill say so */
       signal(r.job,n,true);any=true;continue}
-    if(!/^-?\d+$/.test(w)){if(v7){err('usage: kill [ -signo ] pid ...');queue(function(){STATUS=2});return}err(bash?'bash: kill: '+w+': arguments must be process or job IDs':'kill: Arguments should be jobs or process id\'s.');if(csh)return;bad=true;continue}
+    if(!/^-?\d+$/.test(w)){if(v7){err(V7USE);queue(function(){STATUS=2});return}err(bash?'bash: kill: '+w+': arguments must be process or job IDs':'kill: Arguments should be jobs or process id\'s.');if(csh)return;bad=true;continue}
     var hit=liveJobs().filter(function(j){return j.pids.indexOf(+w)>=0})[0];
     if(v7&&(n>15||n<0)){err(w+': Invalid argument');bad=true;continue}
     if(!hit){
       var pid=+w,p=pid===0?{pid:0,mine:true,cmd:''}:procTable().filter(function(x){return x.pid===pid})[0];
-      if(!p){err(bash?'bash: kill: ('+w+') - No such process':v7&&PROFILE.sysv?'kill: '+w+': no such process':w+': No such process');bad=true;continue} /* IRIX's System V /bin/kill (SysIII and SVR2 kill.c): kill: pid: no such process, and its status is 2; V7's and csh's pid: sys_errlist[] */
-      if(!p.mine&&ST.user!==PROFILE.rootName){err(bash?'bash: kill: ('+w+') - Operation not permitted':w+(V7M?': No such process':': Not owner'));bad=true;continue} /* EPERM: someone else's; root may. V7's kill(2) (sys4.c) skips the processes of other users, and finds none: ESRCH */
+      if(!p){err(DASH?bashAt()+'kill: No such process\n':bash?'bash: kill: ('+w+') - No such process':v7&&PROFILE.sysv?'kill: '+w+': no such process':w+': No such process');bad=true;continue} /* IRIX's System V /bin/kill (SysIII and SVR2 kill.c): kill: pid: no such process, and its status is 2; V7's and csh's pid: sys_errlist[] */
+      if(!p.mine&&ST.user!==PROFILE.rootName){err(DASH?bashAt()+'kill: Operation not permitted\n':bash?'bash: kill: ('+w+') - Operation not permitted':w+(V7M?': No such process':': Not owner'));bad=true;continue} /* EPERM: someone else's; root may. V7's kill(2) (sys4.c) skips the processes of other users, and finds none: ESRCH */
       if(n&&(!pid||pid===shellPid()))shellSignal(n,!pid);
       any=true;continue;
     }
@@ -5293,7 +5350,7 @@ function nextPrompt(pre){
   queue(function(){NEXTP--;while(KEPT.length)KEPT[KEPT.length-1]();if(pre)pre();if(LOGOUT){LOGOUT=false;return}return ttFree(shellPrompt)},true);
 }
 function shellPrompt(p,mode,kept){ /* the shell's prompt, after what has become of its jobs. kept: the files have just been tried */
-  if(!kept&&!keepFiles()){typeLine(diskFull(FULLBY?FULLBY.by:undefined),'err');queue(function(){shellPrompt(p,mode,true)},true);return} /* the browser is full: the change lasts until a reload */
+  if(!kept&&!keepFiles()){sayFull(FULLBY?FULLBY.by:undefined,FULLBY?FULLBY.path:undefined);queue(function(){shellPrompt(p,mode,true)},true);return} /* the browser is full: the change lasts until a reload */
   if(p!=null||mode||!notesDue()){showPrompt(p,mode);return}
   jobNotes();queue(function(){showPrompt()},true);
 }

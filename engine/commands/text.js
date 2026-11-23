@@ -689,13 +689,22 @@ cmd('wc','count lines, words and characters','wc [ -lwc ] [ name ... ]',function
                                    its raw entries, ., .. and the rest, counted as wc.c counts bytes. V7: 16 to an entry (a 2-byte inode, ls -i's,
                                    and a 14-byte name). 4.3BSD (sys/dir.h): struct direct, a 4-byte d_ino, 2-byte d_reclen and d_namlen (the VAX's
                                    byte order), the name and a NUL padded to 4 bytes (DIRSIZ), in DIRBLKSIZ (512) blocks that no entry crosses: the
-                                   last entry of a block takes the rest of it, so the size is whole blocks. IRIX 4's EFS has its own block layout,
-                                   which no source here settles: it is given 4.3BSD's */
+                                   last entry of a block takes the rest of it, so the size is whole blocks. IRIX 4's EFS: P.efsDir's blocks */
       var c={l:0,w:0,c:0},tok=false,N=['.','..'].concat(Object.keys(d.kids)),R=[],used=0;
       function put(x){c.c++;if(x>32&&x<127){if(!tok)c.w++;tok=true;return}if(x===10)c.l++;else if(x!==32&&x!==9)return;tok=false}
       if(v7){N.forEach(function(nm){
         var ino=P.ino(nm),b=[ino&255,ino>>8&255];
         for(var i=0;i<14;i++)b.push(i<nm.length?nm.charCodeAt(i)&255:0);
+        b.forEach(put);
+      });return c}
+      if(P.profile.irix){P.efsDir(N).forEach(function(blk){
+        var b=new Array(512).fill(0),top=512,sl=[];
+        blk.forEach(function(nm){ /* the first name at the block's end, each next one below it */
+          var len=5+nm.length+1&~1,ino=P.ino(nm);top-=len;sl.push(top>>1);
+          b[top]=ino>>>24;b[top+1]=ino>>16&255;b[top+2]=ino>>8&255;b[top+3]=ino&255;b[top+4]=nm.length;
+          for(var i=0;i<nm.length;i++)b[top+5+i]=nm.charCodeAt(i)&255;
+        });
+        b[0]=0xbe;b[1]=0xef;b[2]=top>>1;b[3]=sl.length;sl.forEach(function(o,i){b[4+i]=o});
         b.forEach(put);
       });return c}
       N.forEach(function(nm){
