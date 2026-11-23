@@ -34,11 +34,12 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
     var bsd=P.profile.perror,v7=!bsd&&!P.profile.csh,sys5=!bsd&&!v7,first=v7&&a.length&&a[0].charAt(0)==='-'?a[0]:'';
     var fl=v7?first:a.filter(function(x){return x.charAt(0)==='-'}).join(''),long=/l/.test(fl)||P.profile.irix&&/[nog]/.test(fl),all=/a/.test(fl),self=/d/.test(fl),typed=!v7&&/F/.test(fl),blocks=/s/.test(fl),inodes=/i/.test(fl),
         rec=!v7&&/R/.test(fl),want=v7?a.slice(first?1:0):a.filter(function(x){return x.charAt(0)!=='-'}),L=[],dirs=[];
-    /* V7's own: -r reverses the order, -t sorts newest first (-u and -c by the same time here), -g shows the group for the owner, and -f
-       lists each folder's names in the order the folder holds them, with -a and without -l, -t, -s and -r */
-    var rev=v7&&/r/.test(fl),byTime=v7&&/t/.test(fl),grp=v7&&/g/.test(fl),force=(v7||P.profile.bsd43)&&/f/.test(fl);
-    /* 4.3BSD's -f too (ls.c fflg): -a, and no -l or -s; every name given, a file too, is listed as a folder is (a file holds no
-       entries), with the names in the order its directory has them on the disk (diskNames); -d still lists the names themselves */
+    /* V7's own: -r reverses the order, -t sorts newest first (-u and -c by the same time here), -g shows the group for the owner */
+    var rev=v7&&/r/.test(fl),byTime=v7&&/t/.test(fl),grp=v7&&/g/.test(fl),force=(v7||P.profile.bsd43||P.profile.irix)&&/f/.test(fl);
+    /* -f (V7's, 4.3BSD's and IRIX's ls.c fflg): -a, and no -l, -s, -t or -r; every name given, a file too, is read as a folder (V7's
+       and 4.3BSD's find no entries in a file, IRIX's opendir will not open one), its names listed in the order its directory has them
+       on the disk (diskNames: a new name takes the first slot an old one left). V7's and IRIX's ignore -d with it ("ltype=='d' &&
+       dflg==0 || fflg"); 4.3BSD's -d still lists the names themselves */
     if(force){all=true;long=false;blocks=false;byTime=false;rev=false}
     function order(x,y,kx,ky){var r=byTime&&x.date-y.date?(y.date>x.date?1:-1):kx<ky?-1:kx>ky?1:0;return rev?-r:r}
     var GN=new Map(); /* -g: each owner's group name, looked up once */
@@ -95,8 +96,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
       if(!isLink&&!n){L.push([w+' not found','err']);return}
       F.push({w:w,n:isLink?l:n,link:isLink,dir:!isLink&&!self&&n.type==='d'});
     });
-    if(force&&bsd&&!self)F.forEach(function(f){f.dir=true});
-    else if(force&&!bsd)F.forEach(function(f){f.dir=!f.link&&f.n.type==='d'});
+    if(force&&!(bsd&&self))F.forEach(function(f){f.dir=true});
     F.sort(function(x,y){return x.dir!==y.dir?(x.dir?1:-1):v7?order(x.n,y.n,x.w,y.w):x.w<y.w?-1:x.w>y.w?1:0});
     var files=[];
     F.forEach(function(f){
@@ -116,15 +116,15 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
     }
     while(todo.length){
       var d=todo.pop(),n=d.n,name=d.name;
-      if(shut(n)){ /* 4.3BSD's getdir says so in place of the title; V7's readdir after it; System V's rddir after it, as it
-                      cannot open it: "can not access directory" */
+      if(shut(n)||force&&sys5&&n.type!=='d'){ /* 4.3BSD's getdir says so in place of the title; V7's readdir after it; System V's rddir
+                      after it, as it cannot open it: "can not access directory" */
         if(bsd){if(d.up)L.push('');else gap();L.push([name+' unreadable','err']);continue}
         if(d.title){gap();L.push(name+':')}
         if(v7){L.push([name+' unreadable','err']);continue}
         L.push(['can not access directory '+name,'err']);continue;
       }
       var ents;
-      if(force&&bsd)ents=n.type!=='d'?[]:P.diskNames(n).map(function(k){return [k,k==='.'?n:k==='..'?n.parent:n.kids[k]]});
+      if(force)ents=n.type!=='d'?[]:P.diskNames(n).map(function(k){return [k,k==='.'?n:k==='..'?n.parent:n.kids[k]]});
       else{
         ents=Object.keys(n.kids).filter(function(k){return all||k.charAt(0)!=='.'});
         if(!force&&!v7)ents.sort(); /* V7's: sorted below, . and .. with the rest */
