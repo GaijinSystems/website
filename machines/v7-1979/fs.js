@@ -96,6 +96,22 @@ Phosphor.setup(function(P){
     data('/usr/games/quiz.k/'+k,+f[1],k==='index'?['../shared/quizk.js','../shared/quiz.js']:['../shared/quizk.js'],function(){
       var t=k==='index'?P.quizIndex:P.quizk&&P.quizk[k];return t&&(typeof t==='string'?t.replace(/\n$/,'').split('\n'):t)});
   });
+  /* /lib and /usr/include as V7's disk has them: cc's passes, its start-up files and the libraries (the bytes of those cc uses are in
+     v7bin.js, which the PDP-11 of pdp11.js runs), and the header files, whose text comes with include.js */
+  sys('/lib','d',{owner:'bin'});
+  ('c2:7:11632 cpp:7:14298 as2:7:5112 mcrt0.o:6:556 libln.a:6:2508 libm.a:6:20082 libt300.a:6:7602 libt300s.a:6:8090 libt4014.a:6:8464 '+
+   'libt450.a:6:7642 f77pass1:7:82454 fcrt0.o:6:236 libc.a:6:72388 c1:7:35282 crt0.o:6:200 c0:7:23924 libplot.a:6:5052 fmcrt0.o:6:592').split(' ').forEach(function(e){
+    var f=e.split(':');sys('/lib/'+f[0],'f',{owner:'bin',bin:true,size:+f[2],mode:f[1]==='7'?'-rwxr-xr-x':'-rw-r--r--'});
+  });
+  function header(p,owner,size){sys(p,'f',{owner:owner,size:size,later:['include.js'],body:function(){var t=P.v7include&&P.v7include[p];return t?t.replace(/\n$/,'').split('\n'):[]}})}
+  sys('/usr/include','d',{owner:'sys'});
+  ('core.h:139 ctype.h:721 execargs.h:32 dk.h:583 dumprestor.h:516 errno.h:635 grp.h:103 math.h:375 olddump.h:1389 pack.h:2203 pwd.h:184 '+
+   'setjmp.h:24 sgtty.h:2351 signal.h:796 stdio.h:870 symbol.h:112 time.h:158 utmp.h:114 varargs.h:189 mp.h:455 sys.s:667 whoami.h:29 a.out.h:1116 '+
+   'assert.h:313 ident.h:34 saio.h:863 tp_defs.h:138 ar.h:132').split(' ').forEach(function(e){var f=e.split(':');header('/usr/include/'+f[0],'bin',+f[1])});
+  sys('/usr/include/sys','d',{owner:'sys'});
+  ('conf.h:781 dir.h:95 fblk.h:63 filsys.h:977 ino.h:624 inode.h:2226 map.h:178 mount.h:268 mx.h:2074 param.h:4411 pk.h:2203 prim.h:139 '+
+   'proc.h:2436 reg.h:289 stat.h:891 systm.h:2138 text.h:742 timeb.h:140 tty.h:4497 types.h:518 user.h:4101 acct.h:822 buf.h:2671 file.h:596 '+
+   'mpx.h:794 seg.h:636 callo.h:395 pk.p:1865 times.h:226').split(' ').forEach(function(e){var f=e.split(':');header('/usr/include/sys/'+f[0],'sys',+f[1])});
   sys('/tmp','d',{mode:'drwxrwxrwx'});
   sys('/unix','f',{bin:true,size:51862});
   sys('/boot','f',{owner:'bin',bin:true,size:8986,mode:'-r-xr-xr-x'}); /* the standalone boot program, which block 0's bootstrap loads */

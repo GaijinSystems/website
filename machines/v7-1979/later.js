@@ -28,4 +28,42 @@ game('../shared/chess.js','chess',{what:'the game of chess',syn:'/usr/games/ches
 /* man and the manual pages (man.js, the V7 manual as nroff printed it); the programs of /bin in commands.js */
 P.later('man.js',{names:['man'],path:'/bin',help:'the manual',noHelpFlag:true,man:{what:'print sections of this manual',syn:'man [ option ... ] [ chapter ] title ...'}});
 ['passwd','write','mesg','find','diff','cmp','od','sum','pr','chown','chgrp','time','nice'].forEach(function(n){P.later('commands.js',{names:[n],path:'/bin',hidden:true,noHelpFlag:true})});
+/* the C compiler and its tools, V7's own binaries (v7bin.js, with /usr/include in include.js) run by the PDP-11 of pdp11.js; aout.js
+   starts them, and a.out runs what they make */
+var CC=['pdp11.js','v7bin.js','include.js','aout.js'];
+['cc','as','ld','size','nm','strip'].forEach(function(n){P.later(CC,{names:[n],path:'/bin',hidden:true,noHelpFlag:true})});
+P.later(CC,{names:['a.out'],hidden:true,noHelpFlag:true});
+/* a binary made here (an a.out, a .o) is a file whose store key names its bytes, kept in this browser (aout.js). Once the visitor's
+   files are back, each is marked as a program for the shell, and its bytes put back for cat and od. cp copies one as V7's cp
+   does, with the mode of the file it copies (less the umask) */
+var AKEY='v7-aout/';
+function ours(n){return n&&n.type==='f'&&typeof n.store==='string'&&n.store.indexOf(AKEY)===0&&n.body==null}
+function mark(){
+  var seen=new Set();
+  (function walk(d,depth){
+    if(depth>40||seen.has(d))return;seen.add(d);
+    Object.keys(d.kids).forEach(function(k){
+      var n=d.kids[k];
+      if(n.type==='d'&&n.kids&&n!==d)walk(n,depth+1);
+      else if(ours(n)){n.prog='a.out';if(typeof n.raw!=='string'){var s=P.saved(n.store);if(typeof s==='string')n.raw=atob(s)}}
+    });
+  })(P.root,0);
+}
+P.setup(function(){
+  setTimeout(mark,0);
+  var cp=P.cmds.cp;
+  if(cp)P.cmds.cp=function(a){
+    var src=a&&a.length===2?P.find(a[0],true):null,t0=a&&a.length===2?P.find(a[1],true):null;
+    if(t0&&t0.type==='d')t0=P.find(a[1]+'/'+a[0].split('/').pop(),true);
+    var b0=t0&&t0.body,r=cp.apply(this,arguments);
+    if(ours(src)){
+      var to=P.find(a[1],true);if(to&&to.type==='d')to=P.find(a[1]+'/'+a[0].split('/').pop(),true);
+      if(to&&to!==src&&to.type==='f'&&(!t0||to.body!==b0)){ /* written: a copy that could not be made leaves the file as it was */
+        to.body=null;to.bin=true;to.store=src.store;to.size=src.size;to.raw=src.raw;to.prog='a.out';
+        if(!t0){var m=parseInt(P.octMode(src),8)&~P.umask()&0o777,r9='rwxrwxrwx',s='-';for(var i=0;i<9;i++)s+=m&(256>>i)?r9.charAt(i):'-';to.mode=s}
+      }
+    }
+    return r;
+  };
+});
 })(window.Phosphor);
