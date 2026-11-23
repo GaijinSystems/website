@@ -1110,13 +1110,6 @@ cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
       ['-tilde -flusho -mdmbuf -litout -pass8 -nohang ','err'],['-pendin -decctlq -noflsh ','err']].concat(TB.map(function(l){return [l,'err']})));
     return;
   }
-  if(P.profile.irix&&!a.length){ /* SVR3's stty.c prmodes(), as IRIX's stty has it: the speed and the control modes, the characters that differ from IRIX's
-                                     sys/termio.h (intr DEL, erase ^H, kill ^U, swtch ^Z under csh), then the input, output and local modes worth telling. Port 2
-                                     comes up with gettydefs' co_9600 (SANE TAB3 CLOCAL: getty's SANE is 7 bits, even parity), and the guest's .login, as SGI
-                                     ships it, sets "stty intr '^C' echoe" */
-    P.say(['speed '+(P.baud()||9600)+' baud; evenp clocal ','intr = ^C; ','brkint -inpck icrnl -ixany onlcr tab3 ','echo echoe echok ']);
-    return;
-  }
   if(!a.length){
     if(P.profile.perror){P.typeLine('new tty, speed '+(P.baud()||9600)+' baud; -tabs ff1 crt');return}
     P.typeLine('speed '+(P.baud()||9600)+' baud');
@@ -1242,18 +1235,64 @@ v7b(['trap'],function(a,raw,words){
   }
 });
 v7b(['times'],function(){P.typeLine('0m0s 0m0s')}); /* the user and system time of the shell's children, which take none here */
-v7b(['exec'],function(a,raw,words){ /* the command in the shell's place: when it is done, so is the shell (at the terminal, the login;
-                                         4.3BSD's sh started from csh: back to csh) */
+/* exec: the command in the shell's place, so that when it is done so is the shell: a script or sh -c ends there with the program's status;
+   at the terminal the login goes (a shell started from another, or by su, goes back to that one). V7's and System V's sh (xec.c SYSEXEC:
+   execa() with forked set, so a failure ends the shell too), csh's execash (at least one word), dash's execcmd and bash's exec.def */
+function execGone(st){ /* the shell the program replaced ends with the program's status */
+  if(P.subExit([String(st)]))return; /* ( exec cmd ): that process */
+  if(P.subshell())return;
+  if(P.inScript()){P.status(st,false);P.loop('exit');return}
+  if(P.bourne.leave(st))return; /* a shell started at the terminal: back to the one it was started from */
+  if(P.unsu())return;
+  P.logout();
+}
+function execRun(w,noAlias){var q=w.map(P.shQuote);if(noAlias&&/^\w/.test(q[0]))q[0]='\\'+q[0];P.exec(q.join(' '));P.queue(function(){execGone(P.statusNow())})}
+function execBash(w){ /* dash: no options, a name with no / is looked for in PATH only (no builtin, no function), 127 or 126 and the shell ends;
+                         bash: -a name, -c, -l; a failure ends a script or sh -c, not the shell at the terminal */
+  var dash=P.bourne.dash(),at=P.bashAt();
+  if(!dash){
+    var i=0;
+    for(;i<w.length&&/^-./.test(w[i]);i++){ /* internal_getopt(list, "cla:") */
+      if(w[i]==='--'){i++;break}
+      for(var j=1;j<w[i].length;j++){
+        var o=w[i].charAt(j);
+        if(o==='c'||o==='l')continue;
+        if(o==='a'){if(j===w[i].length-1)i++;break} /* -a name: the program's own name for itself, which none of these looks at */
+        P.typeLine(at+'exec: -'+o+': invalid option','err');P.typeLine('exec: usage: exec [-cl] [-a name] [command [argument ...]] [redirection ...]','err');P.queue(function(){P.status(2)});return;
+      }
+    }
+    w=w.slice(i);
+  }
+  if(!w.length){P.status(0);return} /* only redirections: none to keep here */
+  var c=w[0],n=null,why=null;
+  if(dash&&!c)why='Permission denied'; /* execve("") */
+  else if(c.indexOf('/')>=0){
+    n=P.find(c);
+    if(!n)why=dash?'not found':'No such file or directory';
+    else if(n.type==='d')why=dash?'Permission denied':'Is a directory';
+    else if(n.type!=='f'||!P.may(n,'x')||!/x/.test(P.modeOf(n)))why='Permission denied';
+    if(why&&!dash){P.typeLine(at+c+': '+why,'err');if(why!=='No such file or directory')P.typeLine(at+'exec: '+c+': cannot execute: '+why,'err')}
+  }
+  else{
+    var D=(P.has(P.env,'PATH')?P.env.PATH:'').split(':');
+    for(var k=0;k<D.length&&!n;k++){var x=P.find((D[k]||'.')+'/'+c);if(x&&x.type==='f'&&(x.bin||/x/.test(P.modeOf(x)))&&P.may(x,'x'))n=x}
+    if(!n)why='not found';
+  }
+  if(why){
+    if(dash||c.indexOf('/')<0)P.typeLine(at+'exec: '+c+': '+why,'err');
+    var st=why==='Permission denied'||why==='Is a directory'?126:127;
+    var on=!dash&&!P.inScript()&&!P.subshell(); /* bash at its prompt goes on */
+    P.queue(function(){if(on)P.status(st);else execGone(st)});return
+  }
+  execRun(w,true); /* the program, not an alias of its name */
+}
+P.command({names:['exec'],noHelpFlag:true,enabled:function(p){return p.v7||p.bsd43||p.irix||p.bash},run:function(a,raw,words){
   var w=words.slice(1);
+  if(P.profile.bash){execBash(w);return}
+  if(!P.bourne.sh()){if(!w.length){P.failed('exec: Too few arguments.');return}execRun(w);return} /* csh */
   if(!w.length)return;
-  P.exec(w.map(P.shQuote).join(' '));
-  P.queue(function(){if(P.inScript())P.loop('exit');else if(!(P.profile.bsd43&&P.bourne.leave(P.statusNow())))P.logout()});
-},function(a,raw,words){ /* csh's execash: at least one word; the login shell is gone once it is done */
-  var w=words.slice(1);
-  if(!w.length){P.failed('exec: Too few arguments.');return}
-  P.exec(w.map(P.shQuote).join(' '));
-  P.queue(function(){if(P.inScript())P.loop('exit');else P.logout()});
-});
+  execRun(w);
+}});
 v7b(['newgrp'],function(a,raw,words){
   if(P.profile.bsd43){P.typeLine(words[0]+': not found','err');P.status(1);return} /* 4.3BSD has no /bin/newgrp, and its sh no newgrp of its own (msg.c's commands: login) */ /* newgrp.c, then execl("/bin/sh", "sh", 0): a new shell, so $0 is sh and its readonly names and traps are gone */
   var w=words.slice(1),g=w.length===1&&P.colonRows('/etc/group').filter(function(r){return r[0]===w[0]})[0];
