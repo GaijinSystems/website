@@ -669,11 +669,14 @@ cmd('wc','count lines, words and characters','wc [ -lwc ] [ name ... ]',function
   return [null,['prints how many lines, words and characters, for each name and, for more than one, in total. with no name, reads the standard input.','',
     'the options l, w and c may be used in any combination to specify that a subset of lines, words and characters are to be reported. they are given together, after one -: wc -lw.']];
 },function(a){
-  function counts(L){ /* newlines, words and bytes: a last line with no newline is no line */
-    var words=0,chars=0,x=L.open?1:0;
+  function counts(L){ /* newlines, words and bytes: a last line with no newline is no line. -c counts bytes: a character past ASCII is
+                          the bytes of its UTF-8, as the terminal sends it; the machine's own reckoning of a file's bytes when it has one */
+    var words=0,chars=0,x=L.open?1:0,B=P.debian&&P.debian.bytesOf;
     L.forEach(function(l){var t=l.trim();if(t)words+=t.split(/\s+/).length;chars+=l.length+1});
+    if(B)chars=B(L).length+x;else if(L.some(function(l){return /[^\x00-\x7f]/.test(l)}))chars+=L.reduce(function(n,l){return n+utf8(l).length-l.length},0);
     return {l:L.length-x,w:words,c:chars-x};
   }
+  function utf8(s){try{return unescape(encodeURIComponent(s))}catch(e){return unescape(encodeURIComponent(s.replace(/[\ud800-\udfff]/g,'\ufffd')))}}
   if(!P.profile.bash){ /* wc.c of V7, 4.3BSD and System V: a row for each file it could open, in the order of the option's letters, and a
                           total after more than one name. The options: V7 and System V take only the first word, 4.3BSD each in turn,
                           the last winning. Columns: V7 "%7ld", "%7ld " and "%7ld" for l, w and c; 4.3BSD " %7ld"; System V (IRIX) "%7ld" */
