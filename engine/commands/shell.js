@@ -245,6 +245,7 @@ P.command({names:['export'],noHelpFlag:true,enabled:function(p){return !p.bash&&
     if(!W.length){P.say(flagged());return}
     for(var i=0;i<W.length;i++){
       if(!/^[A-Za-z_]\w*$/.test(W[i])){P.failed(W[i]+': is not an identifier');return} /* V7's lookup: failed(nam, notid), and the rest of the line goes */
+      if(P.profile.sysv&&P.fn.has(W[i])){P.failed('cannot export functions');return} /* System V's SYSXPORT: error(badexport) for a function's name */
       EXPORTED[W[i]]=true;
     }
   }});

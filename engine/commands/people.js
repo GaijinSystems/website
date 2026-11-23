@@ -81,9 +81,17 @@ function hms(d){return p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSecon
 function arpa(d){return DAYS[d.getDay()]+', '+d.getDate()+' '+MONS[d.getMonth()]+' '+p2(d.getFullYear()%100)+' '+hms(d)+' '+P.tz()} /* sendmail 5's $b: arpadate() */
 function rfc(d){return DAYS[d.getDay()]+', '+p2(d.getDate())+' '+MONS[d.getMonth()]+' '+d.getFullYear()+' '+hms(d)+' '+zoneNum(d)} /* exim's tod_full */
 function gecos(u){var r=P.passwd&&P.passwd(u);return r&&r[4]?r[4].split(',')[0]:''}
+var SMSEQ=0; /* sendmail's queue ids, one for each letter */
 function letterFor(style,t,to,from,body,subj){ /* the letter as the machine's mailer appended it to the mailbox */
   var Y=t.getFullYear(),host=P.st.hostname||'localhost',T=Math.floor(t.getTime()/1000);
-  if(style==='svr3')return ['From '+from+' '+DAYS[t.getDay()]+' '+P.short(t)+' '+P.tz()+' '+Y].concat(body,['']);
+  if(style==='svr3'){ /* IRIX 4.0.5: /bin/mail execs /usr/lib/sendmail (920330.SGI), whose local mailer ("mail -s -d user") writes the letter: From
+                         with two spaces and ctime, Received with sendmail.cf's "for $u id $i; $b", Date, From, Message-Id (the time in GMT, the queue id,
+                         the host), Apparently-To for a letter with no To:, then the letter (as machines/irix-1993/fs.js writes the owner's) */
+    var o=-t.getTimezoneOffset(),zn=(o<0?'-':'+')+p2(Math.floor(Math.abs(o)/60))+p2(Math.abs(o)%60),b=DAYS[t.getDay()]+', '+t.getDate()+' '+MONS[t.getMonth()]+' '+p2(Y%100)+' '+hms(t)+' '+zn;
+    var G=new Date(t.getTime()+t.getTimezoneOffset()*6e4),qid='AA'+String(200+(T+(++SMSEQ))%99800).padStart(5,'0'),h=P.st.domain?host+'.'+P.st.domain:host;
+    return ['From '+from+'  '+P.ctime(t)+' '+Y,'Received: by '+h+' (920330.SGI/920502.SGI)','\tfor '+to+' id '+qid+'; '+b,'Date: '+b,'From: '+from,
+      'Message-Id: <'+p2(Y%100)+p2(G.getMonth()+1)+p2(G.getDate())+p2(G.getHours())+p2(G.getMinutes())+'.'+qid+'@'+h+'>'].concat(subj?['To: '+to,'Subject: '+subj]:['Apparently-To: '+to],[''],body,['']);
+  }
   if(style==='bsd'){
     var id='AA'+String(T%100000).padStart(5,'0'),g=gecos(from),U=new Date(t.getTime()+t.getTimezoneOffset()*6e4);
     return ['From '+from+' '+P.ctime(t)+' '+Y,'Received: by '+host+' (5.51/5.17)','\tid '+id+'; '+arpa(t),'Date: '+arpa(t),'From: '+from+(g?' ('+g+')':''),
@@ -106,7 +114,7 @@ P.mailbox=function(o){ /* deliver the letter: from a machine's setup, once the f
   var own={owner:P.st.user,group:o.group,gid:o.gid,mode:o.mode||'-rw-r--r--'}; /* group: its group's name (Debian), gid: its number (IRIX) */
   if(!P.profile.mail.length){if(o.empty)P.sys(o.path,'f',Object.assign({date:at,body:[]},own));return}
   P.sys(o.path,'f',Object.assign({date:sentAt(),
-    body:letterFor(MB.style,sentAt(),P.st.user,P.st.owner,escFrom(P.profile.mail),'Welcome')},own));
+    body:letterFor(MB.style==='svr3'?'v7':MB.style,sentAt(),P.st.user,P.st.owner,escFrom(P.profile.mail),'Welcome')},own)); /* IRIX: its fs.js puts sendmail's headers on the owner's letter itself */
 };
 P.mailWaiting=function(){ /* is there mail for the login notice: the mailbox not empty, where there is one */
   if(!MB)return P.profile.mail.length>0;

@@ -1559,6 +1559,7 @@ cmd('printenv','print the environment','printenv [ name ]','prints the environme
   if(!a[0]){showEnv();return}
   if(P.has(P.env,a[0]))P.typeLine(P.env[a[0]]);
 });
+function fnRows(){return P.fn?[].concat.apply([],P.fn.names().map(P.fn.text)):[]} /* the functions after the variables: bash's set, System V's printnam (name(){, its body, }) */
 cmd('set','print the shell variables','set',function(pr){ /* the page of csh's set (csh.js) and bash's (machines/linux) too */
   if(pr.csh)return ['set [ name [ = word ] ] ...',['prints the variables the shell knows about.','',
     'set name   sets name to the null string.',
@@ -1578,7 +1579,7 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
     Object.keys(V).sort().forEach(function(k){(k+'='+V[k]).split('\n').forEach(function(l){O.push(P.detab(l))})});
     P.say(O);return;
   }
-  if(!a.length){var h=P.homeVar();P.say((h===null||P.has(P.env,'HOME')?[]:['HOME='+h]).concat(['IFS=','LOGNAME='+P.st.user,'PS1=$ ','PS2=> ']).concat(P.envRows()));return} /* HOME: not when it is unset (Debian), nor twice when it is a variable */
+  if(!a.length){var h=P.homeVar();P.say((h===null||P.has(P.env,'HOME')?[]:['HOME='+h]).concat(['IFS=','LOGNAME='+P.st.user,'PS1=$ ','PS2=> ']).concat(P.envRows()).concat(fnRows()));return} /* HOME: not when it is unset (Debian), nor twice when it is a variable */
   var r=a.slice();
   if(r[0].charAt(0)==='-'){
     var f=r.shift();
