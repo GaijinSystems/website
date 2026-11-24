@@ -2021,6 +2021,8 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   ownEnv:function(on){var was=OWNENV;OWNENV=on;return was},envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
   piped:function(){return !!SINK},bre:bre,safeRe:safeRe,INT:INT,
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,zeroDev:zeroDev,zeroFlow:zeroFlow,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,lines:splitLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
+  prefixed:function(next){if(next){PFXNEXT=Object.create(null);next.forEach(function(k){PFXNEXT[k]=true})}return PFXNOW?Object.keys(PFXNOW):[]}, /* the names a NAME=value before this command set for it alone; next: those of the command it runs in its place */
+  lastArg:function(v){if(v!==undefined)BLAST=String(v);return BLAST}, /* bash's $_, which a bash -c starts with and leaves behind */
   status:function(n,sig){STATUS=n;SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */bashAt:function(){return bashAt()},lastStatus:function(){return PREV},globRe:globRe,glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */inScript:function(){return SCRIPTS>0},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
   args:function(a){if(a)ARGS=a;return ARGS},baud:function(b){if(b!==undefined)BAUD=b;return BAUD},teletype:function(){return TELE.on?TELE:null}, /* the Teletype Model 33's line: lcase, speed */
   teletypeMode:function(on){ /* the teletype command: null where it is not offered; on or off, remembered in this browser */
@@ -2866,13 +2868,19 @@ function runnable(n){return !n.mode||(isRoot()?/[xst]/.test(n.mode.slice(1)):may
 var ARGV0=null; /* a copy of a program running under a name of its own: {me, full, short}, for the words it names itself by, on a machine whose
                    programs do (PH.argv0(text, ARGV0): the line as the program words it then) */
 var SIGLIVE=false; /* the status now is a death by a signal (128+n), not an exit status: 4.3BSD's csh shows an exit status as a signed char (p_reason = w_retcode), a death by a signal as 0200+n */
+var BLAST=''; /* bash's $_ */
+var PFXNEXT=null,PFXNOW=null; /* the NAME=value words before the command runOne runs now (bash's temporary_env), by name */
+var SHINT=false,SHNL=0,FGN=1,INWAIT=false; /* V7's sh (and 4.3BSD's) after an interrupt: SHINT, the shell itself got it, so the next line finds $? 3 (error.c sigchk(): exitsh(SIGFAIL), defs.h SIGFAIL 3);
+   SHNL: how many of its children died of it, each of which await() follows with a newline (service.c); FGN: the processes of the pipeline at the terminal; INWAIT: the wait builtin, no child of its own */
 function runOne(s,words,src){
   SIGLIVE=false;
   var typed=s; /* the line as typed, blanks and all, for a machine's own fallback (CMS) */
   s=s.trim();
   SOURCE=src===undefined?s:src;
   words=words||s.split(/\s+/);
+  PFXNOW=PFXNEXT;PFXNEXT=null;
   if(!s||!words[0])return;
+  if(bashy())BLAST=words[words.length-1].replace(FNSKIP,''); /* bash's $_: the last word of the simple command before (bind_lastarg) */
   var nofn=words[0].charAt(0)===FNSKIP; /* command name: no function */
   if(nofn){words=[words[0].slice(1)].concat(words.slice(1));s=s.replace(FNSKIP,'');SOURCE=SOURCE.replace(FNSKIP,'');if(!words[0])return}
   if(PROFILE.dcl&&typeof PH.symbols==='function'){ /* VMS's DCL: NAME :== value defines a symbol whatever NAME is, a command's name too: the machine's own parser sees
@@ -3210,6 +3218,7 @@ function envOf(k){
   var sl=PROFILE.bash&&/^\{(\w+|[@*]):([^:}]*)(?::([^}]*))?\}$/.exec(k);
   if(sl){if(DASH)badSub(k);return substr(sl[1],sl[2],sl[3],k)}
   if(bashy()&&k==='PIPESTATUS')return String(PIPEST[0]);
+  if(bashy()&&(k==='_'||k==='{_}'))return BLAST;
   if(k.charAt(0)==='{')return envOf(k.slice(1,-1)); /* ${name} is $name */
   if(k==='?')return String(STATUS);
   if(k==='!')return LASTBG; /* sh: the last process started with & */
@@ -3943,6 +3952,7 @@ function laterText(words){ /* a file whose text comes with a program that loads 
 }
 function runPipeline(stages){
   var pipe=null,codes=[];
+  if(!SUB&&!SCRIPTS&&!ASIDE)FGN=stages.length;
   stages.forEach(function(st){laterText([st.in].concat(st.words||[]))});
   stages.forEach(function(st,i){
     var last=i===stages.length-1,sink=null,keepSink,keepIn,keepErr,errs=null,epipe=null,ok=true,own=false,prefix=null,back=null,loop=null,doc=null;
@@ -4006,6 +4016,7 @@ function runPipeline(stages){
       if(k&&k===st.words.length){ /* x=1 y=2 */
         var good=true;
         try{st.words.forEach(function(x){if(!setAsg(asgOf(x)))good=false})}catch(x){if(!x||x.arith===undefined)throw x;arithBad(x);return}
+        if(bashy())BLAST=''; /* and an assignment alone leaves $_ empty */
         STATUS=good?(PROFILE.bash&&SUBST!==null?SUBST:0):1;return; /* bash: x=`cmd` has cmd's status */
       }
       if(!k||CSH||PROFILE.dos){runOne(st.raw,st.words,st.src);return}
@@ -4017,7 +4028,7 @@ function runPipeline(stages){
         if(bashy()&&(m[2]!==undefined||m[3]||m[4].charAt(0)===AMARK)){try{setAsg(m)}catch(e){if(!e||e.arith===undefined)throw e;arithBad(e)}return} /* x[1]=v cmd, x+=v cmd: kept, as they are not plain */
         if(!has(prefix,m[1]))prefix[m[1]]=has(ENV,m[1])?ENV[m[1]]:undefined;ENV[m[1]]=m[4];
       });
-      if(!ro)runOne(unguard(cut(st.raw0,0)),st.words.slice(k),cut(st.src,1));
+      if(!ro){PFXNEXT=prefix;runOne(unguard(cut(st.raw0,0)),st.words.slice(k),cut(st.src,1))}
     });
     queue(function(){
       if(own){SUB--;if(back)back();if(LOOP==='abort')LOOP=loop;else if((LOOP==='break'||LOOP==='continue')&&LOOP!==loop){LOOP=loop;LOOPN=0}} /* a $(( )) gone wrong in a pipeline's command, or a break or continue left over: its process only */
@@ -4568,10 +4579,10 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
     else got=mine().filter(function(j){return j.state!=='Stopped'}); /* stopped jobs are not waited for (bash; csh's dowait loops only while one runs) */
     var J=got.filter(Boolean);
     var v7w=!bash&&!csh,g=GEN,ran=false;
-    queue(function(){ran=true;return waitJobs(J)});
+    queue(function(){ran=true;INWAIT=v7w;return waitJobs(J).then(function(){INWAIT=false})});
     queue(function(){
       if(!ran)return; /* ^C before it began */
-      if(!J.every(function(j){return j.over})){if(v7w&&g!==GEN)STATUS=0;else{STATUS=130;SIGLIVE=true}return} /* ^C. V7's await: wait(2) fails with EINTR and returns -1, the entry its post(-1) added, so rc stays 0 and exitval is 0 (a job started with & is never posted: xec.c), and the wait ends */
+      if(!J.every(function(j){return j.over})){if(v7w&&g!==GEN)STATUS=0;else{STATUS=130;SIGLIVE=true}return} /* ^C. V7's await: wait(2) fails with EINTR and returns -1, the entry its post(-1) added, so rc stays 0 and exitval is 0 (a job started with & is never posted: xec.c), and the wait ends; the interrupt then sets $? to 3 (SIGFAIL) before the next line */
       if(!control())v7Notes();
       J.forEach(function(j){j.noted=true;drop(j)});
       if(bash&&all)mine().forEach(function(j){if(j.over){j.noted=true;drop(j)}}); /* mark_dead_jobs_as_notified */
@@ -5618,7 +5629,9 @@ function dosLine(s){ /* cd\  cd..  dir/w: a command name ends at the first of th
 var NEXTP=0; /* the prompts queued to follow the command lines running now */
 function nextPrompt(pre){
   NEXTP++;
-  queue(function(){NEXTP--;while(KEPT.length)KEPT[KEPT.length-1]();if(pre)pre();if(LOGOUT){LOGOUT=false;return}return ttFree(shellPrompt)},true);
+  queue(function(){NEXTP--;while(KEPT.length)KEPT[KEPT.length-1]();if(pre)pre();if(LOGOUT){LOGOUT=false;SHNL=0;return}
+    if(SHNL){var k=OPEN&&OPEN===out.lastElementChild?0:1,n=SHNL;SHNL=0;for(;k<n;k++)typeLine('');queue(function(){return ttFree(shellPrompt)},true);return} /* the newline that ends the line of the ^C (after a read's ^C the line is ended already), then one for each other child */
+    return ttFree(shellPrompt)},true);
 }
 function shellPrompt(p,mode,kept){ /* the shell's prompt, after what has become of its jobs. kept: the files have just been tried */
   if(!kept&&!keepFiles()){sayFull(FULLBY?FULLBY.by:undefined,FULLBY?FULLBY.path:undefined);queue(function(){shellPrompt(p,mode,true)},true);return} /* the browser is full: the change lasts until a reload */
@@ -5866,6 +5879,7 @@ function synOn(line,msg){ /* V7's and 4.3BSD's sh after a syntax error at the te
 function run(raw){
   LOOP=null;DAT=0; /* a break typed at the prompt has no loop to end */
   RUNS++;if(V7NOTE.length)queue(v7Notes);
+  SHNL=0;if(SHINT){SHINT=false;if(V7SH())queue(function(){STATUS=3;SIGLIVE=false})}
   JOB=null;JOBS=0; /* the jobs of the line before have finished */
   var typed=raw; /* as typed: synCheck reads its $( ) */
   if(PROFILE.bash)raw=dollarParen(raw);
@@ -6221,7 +6235,13 @@ function driverEcho(q){ /* a machine's echo of a control key {says, rev, nl, cr,
 function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt */
   if(bufNode&&!READ&&MODE==='wait'){leavePrompt();prompt(PROFILE.loginPrompt,'login');return} /* an idle line: ^C wakes it as RETURN does */
   var q=PH.onInterrupt&&!(bufNode&&!READ&&MODE!=='shell')?PH.onInterrupt(!!(READ&&TRAP)):null; /* a machine's own QUIT (Multics): what it shows instead of ^C; true when a program takes the ^C itself */
-  var take=false;
+  var take=false,sh=V7SH()&&V7.trap[2]==null&&!(bufNode&&!READ)&&!(READ&&TRAP); /* V7's sh with a command running, which gets the interrupt as its children do */
+  if(sh){
+    SHINT=true;
+    if(!(q&&typeof q==='object'&&q.take))SHNL=INWAIT?0:Math.max(0,FGN-(q&&q.caught||0)); /* q.caught: how many of them catch it and exit of their own accord */
+    if(q==null&&!READ)q={fresh:true}; /* the echo at the start of the line after the command's */
+  }
+  INWAIT=false;
   if(q&&typeof q==='object'){
     if(q.same&&(bufNode||GL.n)&&cursor.parentNode){JOIN=cursor.parentNode;JOIN.attnCut=true} /* {says, same}: what it shows, and no new line: the next read goes on in this one, at a read or in a line cut short as it typed (VM/370's TERMINAL ATTN OFF) */
     take=!!q.take; /* {take}: a running program catches the interrupt while it computes, no read up: its handler runs and it goes on */
@@ -6248,6 +6268,7 @@ function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt *
     if(MODE!=='shell')return;
     leavePrompt();
     if(V7SH()&&V7.trap[2]){run(V7.trap[2]);return} /* V7's sh: a trap set on 2 runs its command; '' (ignored), only the line goes */
+    if(V7SH()&&V7.trap[2]==null)SHINT=true;
     prompt();
     return;
   }
