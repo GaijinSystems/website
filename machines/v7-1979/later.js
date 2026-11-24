@@ -26,8 +26,8 @@ game(["games/cstdio.js", "games/reversi.js"],"reversi",{"what": "a game of drama
 game(["games/cstdio.js", "games/checkers.js"],"checkers",{"what": "game", "syn": "checkers", "desc": ["black plays first; the program normally plays white. squares are numbered 1 to 32 from black's side. to specify a move, name the square moved from and the square moved to, with a blank between them. for multiple jumps name all the squares touched.", "commands: reverse, reverse roles; backup, undo the last move for each player; list, the record of the game; move, let the program select a move for you; print, a map of the position; help, the full list."]});
 game('../shared/chess.js','chess',{what:'the game of chess',syn:'/usr/games/chess',desc:['a computer program that plays class d chess. moves may be given either in standard (descriptive) notation or in algebraic notation. the symbol `+\' is used to specify check; `o-o\' and `o-o-o\' specify castling. to play black, type `first\'; to print the board, type an empty line.','each move is echoed in the appropriate notation followed by the program\'s reply.','FILES','/usr/lib/book		opening `book\'','DIAGNOSTICS','the most cryptic diagnostic is `eh?\' which means that the input was syntactically incorrect.','WARNING','over-use of this program will cause it to go away.'],bugs:['pawns may be promoted only to queens.']});
 /* man and the manual pages (man.js, the V7 manual as nroff printed it); the programs of /bin in commands.js */
-P.later('man.js',{names:['man'],path:'/bin',help:'the manual',noHelpFlag:true,man:{what:'print sections of this manual',syn:'man [ option ... ] [ chapter ] title ...'}});
-['passwd','write','mesg','find','diff','cmp','od','sum','pr','chown','chgrp','time','nice'].forEach(function(n){P.later('commands.js',{names:[n],path:'/bin',hidden:true,noHelpFlag:true})});
+P.later(['../shared/unix.js','man.js'],{names:['man'],path:'/bin',help:'the manual',noHelpFlag:true,man:{what:'print sections of this manual',syn:'man [ option ... ] [ chapter ] title ...'}});
+['passwd','write','mesg','find','diff','cmp','od','sum','pr','chown','chgrp','time','nice'].forEach(function(n){P.later(['../shared/unix.js','commands.js'],{names:[n],path:'/bin',hidden:true,noHelpFlag:true})});
 /* the C compiler and its tools, V7's own binaries (v7bin.js, with /usr/include in include.js) run by the PDP-11 of pdp11.js; aout.js
    starts them, and a.out runs what they make */
 var CC=['pdp11.js','v7bin.js','include.js','aout.js'];
@@ -60,7 +60,7 @@ P.setup(function(){
       var to=P.find(a[1],true);if(to&&to.type==='d')to=P.find(a[1]+'/'+a[0].split('/').pop(),true);
       if(to&&to!==src&&to.type==='f'&&(!t0||to.body!==b0)){ /* written: a copy that could not be made leaves the file as it was */
         to.body=null;to.bin=true;to.store=src.store;to.size=src.size;to.raw=src.raw;to.prog='a.out';
-        if(!t0){var m=parseInt(P.octMode(src),8)&~P.umask()&0o777,r9='rwxrwxrwx',s='-';for(var i=0;i<9;i++)s+=m&(256>>i)?r9.charAt(i):'-';to.mode=s}
+        if(!t0)to.mode=P.modeText(P.modeBits(P.modeOf(src))&~P.umask()&0o777);
       }
     }
     return r;

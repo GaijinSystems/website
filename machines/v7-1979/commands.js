@@ -8,23 +8,15 @@ function cmd(name,run){P.command({names:[name],path:'/bin',noHelpFlag:true,run:r
 function err(t){P.typeLine(t,'err')}
 function st(n){P.queue(function(){P.status(n)})}
 function rows(f){return P.colonRows(f)} /* /etc/passwd or /etc/group, a field list a line */
-function pwnam(u){return rows('/etc/passwd').filter(function(r){return r[0]===u})[0]||null}
 function pwuid(n){return rows('/etc/passwd').filter(function(r){return +r[2]===n})[0]||null}
-function grnam(g){return rows('/etc/group').filter(function(r){return r[0]===g})[0]||null}
-function uidOf(n){var r=pwnam(n.owner);return r?+r[2]:/^\d+$/.test(n.owner)?+n.owner:0} /* a file's owner as a number */
-function gidOf(n){if(n.group!==undefined)return n.group;var r=pwnam(n.owner);return r?+r[3]:0} /* its group: chgrp's, else its owner's */
-function myUid(){if(P.isRoot())return 0;var r=pwnam(P.st.user);return r?+r[2]:9}
-function sub(line,then){ /* a command line run as a child process (fork and exec of sh): then(its exit status) once it is done */
-  var back=P.keep();
-  P.exec(line);
-  P.queue(function(){var s=P.statusNow();back();then(s)},true);
-}
-function child(words,then){sub(words.map(P.shQuote).join(' '),then)} /* a command run as a child process (fork and execvp) */
+function gidOf(n){if(n.group!==undefined)return n.group;var r=P.pwnam(n.owner);return r?+r[3]:0} /* its group: chgrp's, else its owner's */
+function myUid(){if(P.isRoot())return 0;var r=P.pwnam(P.st.user);return r?+r[2]:9}
+function child(words,then){P.sub(words.map(P.shQuote).join(' '),then)} /* a command run as a child process (fork and execvp) */
 function sinceLogin(){return P.st.user} /* getlogin(): who logged in on this terminal, whoever su has made them since */
 function runnable(w){ /* would execvp(2) find it: a path to a program or script, or a name along PATH or among the shell's own */
-  if(w.indexOf('/')>=0){var n=P.find(w);return !!n&&n.type==='f'&&(n.bin||/x/.test(P.modeOf(n)))}
+  if(w.indexOf('/')>=0){var n=P.find(w);return !!n&&P.execOk(n)}
   if(P.has(P.cmds,w))return true;
-  return (P.env.PATH||'').split(':').some(function(d){var n=P.find((d||'.')+'/'+w);return n&&n.type==='f'});
+  return !!P.pathFind(w,function(n){return n.type==='f'},'',true);
 }
 
 /* ---------- passwd: passwd.c. Its prompts and its checks, all of them; the new password is never written: like V7's passwd finding
@@ -32,7 +24,7 @@ function runnable(w){ /* would execvp(2) find it: a path to a program or script,
 cmd('passwd',function(a){
   var uname=a[0];
   if(!uname){uname=sinceLogin();P.typeLine('Changing password for '+uname)} /* getlogin(): the name logged in on this terminal */
-  var pw=pwnam(uname),u=myUid();
+  var pw=P.pwnam(uname),u=myUid();
   if(!pw||u!==0&&u!==+pw[2]){P.typeLine('Permission denied.');st(1);return}
   var insist=0;
   function bex(){P.status(1)}
@@ -92,7 +84,7 @@ cmd('write',function(a){
   (function more(){
     P.ask('',function(l){
       if(l===null||l===P.INT){there('EOF');P.status(0);return} /* eof(): end of file, or the interrupt that sigs() sends there */
-      if(l.charAt(0)==='!'){sub(l.slice(1),function(){P.typeLine('!');more()});return}
+      if(l.charAt(0)==='!'){P.sub(l.slice(1),function(){P.typeLine('!');more()});return}
       there(l);more();
     },true);
   })();
@@ -145,7 +137,7 @@ cmd('find',function(a,raw,words){
     if(x==='-name')return {k:'name',p:b};
     if(/^-[mac]time$/.test(x))return {k:'time',n:num,s:s};
     if(x==='-user'||x==='-group'){
-      var r=rows(x==='-user'?'/etc/passwd':'/etc/group').filter(function(q){return q[0]===b})[0];
+      var r=(x==='-user'?P.pwnam:P.grnam)(b);
       if(!r){if(/^\d+$/.test(b))return {k:x.slice(1),n:num,s:s};fail('find: cannot find '+x+' name')}
       return {k:x.slice(1),n:+r[2],s:s};
     }
@@ -168,7 +160,7 @@ cmd('find',function(a,raw,words){
       case 'print':out(f.path);k(true);return;
       case 'name':k(gmatch(f.name,t.p));return;
       case 'time':k(scomp(Math.floor((now-f.n.date)/DAY),t.n,t.s));return;
-      case 'user':k(scomp(uidOf(f.n),t.n,t.s));return;
+      case 'user':k(scomp(P.uidOf(f.n),t.n,t.s));return;
       case 'group':k(t.n===gidOf(f.n));return;
       case 'inum':k(scomp(P.ino(f.name),t.n,t.s));return;
       case 'size':k(scomp(Math.floor((P.fsize(f.n)+511)/512),t.n,t.s));return;
@@ -224,83 +216,7 @@ cmd('diff',function(a,raw,words){
     if(!n||n.prot||n.type==='d'){mesg('cannot open '+f);P.status(2);return}
     var T=P.text(n);then(T.open?T.slice(0,-1):T);
   }
-  lines(f1,function(L0){lines(f2,function(L1){diff(L0,L1)})});
-  function key(l){return bflag?l.replace(/[ \t]+$/,'').replace(/[ \t]+/g,' '):l}
-  function diff(L0,L1){
-    var ids=new Map(),F=[L0,L1].map(function(L){return [null].concat(L.map(function(l){var q=key(l);if(!ids.has(q))ids.set(q,ids.size+1);return ids.get(q)}))});
-    var len=[L0.length,L1.length],pref=0,suff=0,i,j;
-    while(pref<len[0]&&pref<len[1]&&F[0][pref+1]===F[1][pref+1])pref++;
-    while(suff<len[0]-pref&&suff<len[1]-pref&&F[0][len[0]-suff]===F[1][len[1]-suff])suff++;
-    var S=[0,1].map(function(j){var n=len[j]-pref-suff,s=[{serial:0,value:0}];for(var i=1;i<=n;i++)s.push({serial:i,value:F[j][pref+i]});return s}),sl=[S[0].length-1,S[1].length-1];
-    function cmp(x,y){return x.value-y.value||x.serial-y.serial}
-    var a0=S[0].slice(1).sort(cmp),b0=S[1].slice(1).sort(cmp),sa=[S[0][0]].concat(a0),sb=[S[1][0]].concat(b0);
-    /* equiv() */
-    var member=[],n=sl[0],m=sl[1];i=1;j=1;
-    while(i<=n&&j<=m){if(sa[i].value<sb[j].value)sa[i++].value=0;else if(sa[i].value===sb[j].value)sa[i++].value=j;else j++}
-    while(i<=n)sa[i++].value=0;
-    sb[m+1]={value:0,serial:0};
-    j=0;
-    while(++j<=m){member[j]=-sb[j].serial;while(sb[j+1].value===sb[j].value){j++;member[j]=sb[j].serial}}
-    member[j]=-1;
-    var cls=[];for(i=1;i<=n;i++)cls[sa[i].serial]=sa[i].value; /* unsort() */
-    /* stone() */
-    var clist=[],klist=[];
-    function newcand(x,y,pred){clist.push({x:x,y:y,pred:pred});return clist.length-1}
-    function search(c,k,y){
-      if(clist[c[k]].y<y)return k+1;
-      var lo=0,hi=k+1,l;
-      while((l=(lo+hi)>>1)>lo){var t=clist[c[l]].y;if(t>y)hi=l;else if(t<y)lo=l;else return l}
-      return l+1;
-    }
-    var K=0;klist[0]=newcand(0,0,0);
-    for(i=1;i<=n;i++){
-      j=cls[i];if(!j)continue;
-      var y=-member[j],oldl=0,oldc=klist[0];
-      do{
-        if(y<=clist[oldc].y)continue;
-        var l=search(klist,K,y);
-        if(l!==oldl+1)oldc=klist[l-1];
-        if(l<=K){if(clist[klist[l]].y<=y)continue;var tc=klist[l];klist[l]=newcand(i,y,oldc);oldc=tc;oldl=l}
-        else{klist[l]=newcand(i,y,oldc);K++;break}
-      }while((y=member[++j])>0);
-    }
-    /* unravel() */
-    var J=[];
-    for(i=0;i<=len[0];i++)J[i]=i<=pref?i:i>len[0]-suff?i+len[1]-len[0]:0;
-    for(var q=clist[klist[K]];q.y!==0;q=clist[q.pred])J[q.x+pref]=q.y+pref;
-    /* output() and change() */
-    var O=[],any=false;
-    function range(x,y,sep){return String(x>y?y:x)+(x<y?sep+y:'')}
-    function change(a1,b1,c1,d1){
-      if(a1>b1&&c1>d1)return;
-      any=true;
-      var ch=a1>b1?'a':c1>d1?'d':'c';
-      if(opt!==1)O.push(range(a1,b1,',')+ch+(opt!==-1?range(c1,d1,','):''));
-      else O.push(ch+range(a1,b1,' '));
-      if(opt===0){for(var x=a1;x<=b1;x++)O.push('< '+L0[x-1]);if(a1<=b1&&c1<=d1)O.push('---')}
-      for(var z=c1;z<=d1;z++)O.push((opt===0?'> ':'')+L1[z-1]);
-      if(opt!==0&&c1<=d1)O.push('.');
-    }
-    var mm=len[0],i0,i1,j0,j1;
-    J[0]=0;J[mm+1]=len[1]+1;
-    if(opt!==-1)for(i0=1;i0<=mm;i0=i1+1){
-      while(i0<=mm&&J[i0]===J[i0-1]+1)i0++;
-      j0=J[i0-1]+1;i1=i0-1;
-      while(i1<mm&&J[i1+1]===0)i1++;
-      j1=J[i1+1]-1;J[i1]=j1;
-      change(i0,i1,j0,j1);
-    }
-    else for(i0=mm;i0>=1;i0=i1-1){
-      while(i0>=1&&J[i0]===J[i0+1]-1&&J[i0]!==0)i0--;
-      j0=J[i0+1]-1;i1=i0+1;
-      while(i1>1&&J[i1-1]===0)i1--;
-      j1=J[i1-1]+1;J[i1]=j1;
-      change(i1,i0,j1,j0);
-    }
-    if(mm===0)change(1,0,1,len[1]);
-    P.say(O);
-    P.status(any?1:0);
-  }
+  lines(f1,function(L0){lines(f2,function(L1){var O=P.unixDiff(L0,L1,opt,bflag);P.say(O);P.status(O.length?1:0)})}); /* ../shared/unix.js */
 });
 
 /* ---------- cmp: cmp.c. The first difference, by character and line; -l every one, in octal; -s nothing, the status only ---------- */
@@ -409,73 +325,8 @@ cmd('sum',function(a){
   P.say(O);P.status(bad);
 });
 
-/* ---------- pr: pr.c. 66-line pages: two blank lines, the heading (the file's date, its name or -h's, the page), two more, 56 lines
-   of text, five blank; -n columns side by side, -m the files side by side, -t no heading or trailer, -l and -w the length and width,
-   -s a separator, +n from page n. A file it cannot open is passed over in silence when its output is the terminal ---------- */
-cmd('pr',function(a,raw,words){
-  var A=words.slice(1),ncol=1,header=null,ntflg=false,length=66,width=72,tabc='',mflg=false,fpage=0,files=[],O=[];
-  for(var i=0;i<A.length;i++){
-    var w=A[i];
-    if(w.charAt(0)==='-'){
-      var c=w.charAt(1);
-      if(c==='h'){if(i+1<A.length)header=A[++i];continue}
-      if(c==='t'){ntflg=true;continue}
-      if(c==='l'){length=parseInt(w.slice(2),10)||0;continue}
-      if(c==='w'){width=parseInt(w.slice(2),10)||0;continue}
-      if(c==='s'){tabc=w.charAt(2)||'\t';continue}
-      if(c==='m'){mflg=true;continue}
-      ncol=parseInt(w.slice(1),10)||0;continue;
-    }
-    if(w.charAt(0)==='+'){fpage=parseInt(w.slice(1),10)||0;continue}
-    files.push(w);
-    if(mflg)break;
-  }
-  function untab(l){return tabc?l:P.detab(l)}
-  function stamp(d){return P.short(d)+' '+d.getFullYear()} /* ctime's "Nov 19 12:00" and the year */
-  function print(L,name,date){
-    var margin=ntflg?0:10;
-    if(length<=margin)length=66;
-    if(width<=0)width=72;
-    var cols=mflg?L.length:ncol;
-    if(cols>72||cols>width){err('pr: No room for columns.');return false}
-    var colw=Math.floor(width/Math.max(cols,1)),per=length-margin,page=1,h=header===null?name:header;
-    var src=mflg?null:L.map(untab),at=0;
-    while(mflg?L.some(function(f){return f.at<f.L.length}):at<src.length){
-      var P2=[];
-      if(!ntflg)P2.push('','',stamp(date)+'  '+h+' Page '+page,'','');
-      for(var r=0;r<per;r++){
-        var line='';
-        if(mflg){
-          L.forEach(function(f,ci){var t=f.at<f.L.length?untab(f.L[f.at]):'';f.at++;if(ci<L.length-1){t=tabc?t+tabc:t.slice(0,colw).padEnd(colw)}line+=t});
-        }
-        else if(cols<=1){if(at<src.length)line=src[at++];else{P2.push('');continue}}
-        else for(var ci=0;ci<cols;ci++){
-          var k=at+ci*per+r,t=k<src.length?src[k]:'';
-          line+=ci<cols-1?(tabc?(k<src.length?t+tabc:''):t.slice(0,colw).padEnd(colw)):t;
-        }
-        P2.push(line.replace(/ +$/,''));
-      }
-      if(!mflg&&cols>1)at+=per*cols;
-      if(!ntflg)while(P2.length<length)P2.push('');
-      if(page>=fpage)O=O.concat(P2);
-      page++;
-      if(mflg&&!L.some(function(f){return f.at<f.L.length}))break;
-    }
-    return true;
-  }
-  if(mflg){
-    var M=[];files=A.slice(A.indexOf(files[0])).filter(function(x){return x.charAt(0)!=='-'&&x.charAt(0)!=='+'});
-    files.forEach(function(x){var n=P.unread(P.find(x));if(n&&!n.prot&&n.type!=='d')M.push({L:P.text(n),at:0})});
-    print(M,'',P.now());P.say(O);return;
-  }
-  if(!files.length){P.input([],function(L){print(L,'',P.now());P.say(O)});return}
-  for(var f=0;f<files.length;f++){
-    var n=P.unread(P.find(files[f]));
-    if(!n||n.prot||n.type==='d'){if(P.piped())err("pr: can't open "+files[f]);continue}
-    if(print(P.text(n),files[f],n.date)===false)break;
-  }
-  P.say(O);
-});
+/* ---------- pr: pr.c, as ../shared/unix.js has it ---------- */
+cmd('pr',function(a,raw,words){P.unixPr(a,raw,words)}); /* ../shared/unix.js */
 
 /* ---------- chown and chgrp: chown.c and chgrp.c. chown(2) is the super-user's alone ("Not owner" for anyone else, their own files
    too); a name not in /etc/passwd or /etc/group is refused before that ---------- */
@@ -484,7 +335,7 @@ function chowner(which){
     if(a.length<2){P.typeLine('usage: '+which+(which==='chown'?' uid':' gid')+' file ...');P.status(4);return}
     var id,name=a[0],own=which==='chown';
     if(/^\d*$/.test(name))id=+name;
-    else{var r=own?pwnam(name):grnam(name);if(!r){P.typeLine((own?'unknown user id: ':'unknown group: ')+name);P.status(4);return}id=+r[2]}
+    else{var r=own?P.pwnam(name):P.grnam(name);if(!r){P.typeLine((own?'unknown user id: ':'unknown group: ')+name);P.status(4);return}id=+r[2]}
     var bad=0;
     a.slice(1).forEach(function(x){
       var n=P.named(x);

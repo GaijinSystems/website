@@ -30,9 +30,6 @@ function uidOf(name){var p=passwd()[name];return p?p.uid:name==='root'?0:name===
 function gidOf(name){var p=passwd()[name];return p?p.gid:name==='bin'?3:1}
 function nameOf(uid){var pw=passwd();for(var k in pw)if(pw[k].uid===uid)return k;return String(uid)}
 function root(){return !!(P.isRoot&&P.isRoot())}
-function modeStr(m,t){var r='rwxrwxrwx',o=t;for(var i=0;i<9;i++)o+=m&(256>>i)?r.charAt(i):'-';
-  if(m&0o4000)o=o.slice(0,3)+(o.charAt(3)==='x'?'s':'S')+o.slice(4);if(m&0o2000)o=o.slice(0,6)+(o.charAt(6)==='x'?'s':'S')+o.slice(7);
-  if(m&0o1000)o=o.slice(0,9)+(o.charAt(9)==='x'?'t':'T');return o}
 function mine(n){return n&&typeof n.store==='string'&&n.store.indexOf(AKEY)===0&&n.body==null}
 function stored(n){ /* the bytes of a binary made here */
   if(MEM[n.store])return MEM[n.store];
@@ -76,7 +73,7 @@ var host={
     if(P.find(P.dirOf(abs),true)===null)return 2;
     if(!P.writeFile(abs,[],false))return 13;
     var n=P.find(abs,true);if(!n)return 13;
-    n.mode=modeStr(mode&0o7777,'-');n.owner=root()?'root':P.st.user;
+    n.mode=P.modeText(mode&0o7777,'-');n.owner=root()?'root':P.st.user;
     return n;
   },
   store:store,
@@ -99,7 +96,7 @@ var host={
   },
   chmod:function(n,m){
     if(!root()&&n.owner!==P.st.user)return 1;
-    n.mode=modeStr(m&0o7777,n.type==='d'?'d':n.type==='c'?'c':n.type==='b'?'b':'-');return 0;
+    n.mode=P.modeText(m&0o7777,n.type==='d'?'d':n.type==='c'?'c':n.type==='b'?'b':'-');return 0;
   },
   chown:function(n,uid){if(!root())return 1;n.owner=nameOf(uid);return 0},
   access:function(n,bits){
@@ -252,9 +249,7 @@ P.onInterrupt=function(t){
 function sync(){walk(function(n){if(mine(n))n.prog='a.out'})}
 function findProg(word){ /* the file a command's name finds, as V7's sh looks: a name with a / in it is that file, any other each folder of PATH in turn */
   if(word.indexOf('/')>=0){var n=P.find(word,true);return n&&n.type==='f'?n:null}
-  var D=String(P.env.PATH==null?':/bin:/usr/bin':P.env.PATH).split(':');
-  for(var i=0;i<D.length;i++){var x=P.find((D[i]||'.')+'/'+word,true);if(x&&x.type==='f')return x}
-  return null;
+  var r=P.pathFind(word,function(n){return n.type==='f'},':/bin:/usr/bin');return r?r.n:null;
 }
 function run(word,args,n){
   if(!BUNDLE)P.queue(function(){return unpack().catch(function(e){console.error(e)})}); /* the first time: the binaries unpacked first */
