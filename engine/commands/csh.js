@@ -147,7 +147,7 @@ builtin(['set'],function(){
       t=t.slice(m[0].length);
     }
   }catch(e){said(e);return}
-  if(P.profile.irix&&P.has(P.shvars,'path'))P.env.PATH=(listOf('path')||P.shvars.path.split(/\s+/).filter(Boolean)).join(':'); /* csh's exportpath(): set path changes PATH */
+  if((P.profile.irix||P.profile.bsd43)&&P.has(P.shvars,'path'))P.env.PATH=(listOf('path')||P.shvars.path.split(/\s+/).filter(Boolean)).join(':'); /* csh's exportpath(): set path changes PATH (4.3BSD's sh.set.c too) */
   P.status(0);
   if(t)bferr('set: Syntax error.');
 });

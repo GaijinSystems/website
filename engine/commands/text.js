@@ -540,7 +540,7 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
     sys5?'-s   error messages about files that do not exist or cannot be read are suppressed.':'-s   silent mode: nothing is printed (except error messages), only the status.'].concat(bsd?[
     '-h   do not print filename headers with output lines.']:[])];
 },function(a,raw,words){
-  if(P.profile.v7||P.profile.bsd43){v7grep(words.slice(1));return}
+  if(P.profile.v7||P.profile.bsd43){v7grep(words.slice(1),words[0]);return}
   var ill=irixIll(words.slice(1));
   if(ill.length){ill.forEach(function(c){P.typeLine(words[0]+': illegal option -- '+c,'err')});P.typeLine('Usage: grep -blcnsvi pattern file . . .','err');P.queue(function(){P.status(2)});return}
   var o=grepOpts(words.slice(1),false),re;
@@ -654,13 +654,15 @@ cmd('grep','search for a pattern','grep [ -cinv ] pattern [ file ... ]',function
   })});
   P.queue(function(){P.status(dead||bad&&!(gnu&&quiet&&total)?2:total?0:1)}); /* after its messages, which would make it 1 */
 },function(p){return p.v7||p.bsd43}); /* V7's grep has a -h of its own, and 4.3BSD's /usr/ucb/grep says it does not know it */
-function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -h -s -v -b -l -c -n and -e; no pattern, status 2 and nothing said.
+function v7grep(w,w0){ /* V7's grep.c: one flag a word (its second character), -y -h -s -v -b -l -c -n and -e; no pattern, status 2 and nothing said.
                      4.3BSD's /bin/grep is the same program, with -i for -y and -w for whole words, and a file it cannot open perror()'d and passed by (status 2);
-                     /usr/ucb/grep, which a path finds first, says the same, but reads its flags as below */
-  var i=0,fl={},re,bsd=P.profile.bsd43;
+                     /usr/ucb/grep, which a path finds first, says the same, but reads its flags as below. Which of the two runs is the file the
+                     word names (real 4.3BSD under simh: grep -A2 5 n said grep: unknown flag twice and went on; /bin/grep, ./grep in /bin, or grep
+                     with /bin first in path said it once, status 2; so did a copy of /bin/grep, which cp leaves the same size) */
+  var i=0,fl={},re,bsd=P.profile.bsd43,g=bsd&&P.ranFrom(w0||'grep'),bg=P.find('/bin/grep',true),ucb=bsd&&!(g&&bg&&(g===bg||g.bin&&(g.prog||g.name)==='grep'&&g.size===bg.size));
   function st(n){P.queue(function(){P.status(n)})}
   for(;i<w.length&&w[i].charAt(0)==='-';i++){
-    if(bsd){ /* ucb/grep.c, which the path finds first: every letter of the word in turn; one it does not know (-h among them) is said and
+    if(ucb){ /* ucb/grep.c, which the path finds first: every letter of the word in turn; one it does not know (-h among them) is said and
                 passed over (real 4.3BSD under simh: grep -h red d d said grep: unknown flag, then the lines with d: before each) */
       var cs=w[i].slice(1),ee=false;
       for(var j=0;j<cs.length;j++){var cj=cs.charAt(j);if(cj==='e'){ee=true;break}if('vbiylcwsn'.indexOf(cj)<0){P.typeLine('grep: unknown flag','err');continue}fl[cj==='i'?'y':cj]=true}
@@ -674,7 +676,7 @@ function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -
   }
   if(i>=w.length){st(2);return}
   var pat=w[i],F=w.slice(i+1),nfile=F.length;
-  if(fl.y&&!bsd){ /* each small letter outside [ ] becomes [Xx] */
+  if(fl.y&&!ucb){ /* each small letter outside [ ] becomes [Xx] (real 4.3BSD: /bin/grep -i B found ABC and not abc) */
     var y='';
     for(var k=0;k<pat.length;){
       var ch=pat.charAt(k);
@@ -686,7 +688,7 @@ function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -
     pat=y;
   }
   try{re=grepSet({fl:'',rest:[pat],pats:null}).re}catch(e){P.typeLine('grep: RE error','err');st(2);return}
-  if(fl.y&&bsd)re=P.safeRe(re.source,re.flags.replace('i','')+'i'); /* /usr/ucb/grep, first along the path: -i folds the case of the line and the pattern alike */
+  if(fl.y&&ucb)re=P.safeRe(re.source,re.flags.replace('i','')+'i'); /* /usr/ucb/grep, first along the path: -i folds the case of the line and the pattern alike */
   if(fl.w)re=P.safeRe('(?<![A-Za-z0-9_])(?:'+re.source+')(?![A-Za-z0-9_])',re.flags); /* -w: CBRC before the pattern and CLET after it, a letter, digit or _ on neither side */
   var succ=false,dead=false;
   function scan(L,name){ /* execute(): each line; succeed() for each one that matches (or not, with -v) */
@@ -707,7 +709,8 @@ function v7grep(w){ /* V7's grep.c: one flag a word (its second character), -y -
   F.forEach(function(x){P.queue(function(){
     if(dead)return;
     var n=P.unread(P.find(x));
-    if(!n||n.prot){if(bsd){P.typeLine(x+': '+(n?'Permission denied':P.why(x)),'err');bad=true;return}P.typeLine("grep: can't open "+x,'err');dead=true;return} /* errexit: grep stops there; 4.3BSD's perror(file), and on */
+    if(!n||n.prot){if(bsd){P.typeLine(x+': '+(n?'Permission denied':P.why(x)),'err');bad=true;if(fl.c)P.say([(nfile>1?x+':':'')+0]);return}P.typeLine("grep: can't open "+x,'err');dead=true;return} /* errexit: grep stops there;
+      4.3BSD's perror(file), and on, reading nothing for it: -c counts 0 (real 4.3BSD, both greps: nosuch:0) */
     scan(n.type==='d'?[]:P.text(n),x);
   })});
   var bad=false;

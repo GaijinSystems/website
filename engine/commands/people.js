@@ -513,7 +513,8 @@ var MAILMAN={what:'send and receive mail',syn:'mail [ person ... ]',desc:[
   'with no person, reads your mail as this machine\'s mail program does. with persons, sends what you type next to each.']};
 P.command({names:['mail'],core:true,path:'/bin',noHelpFlag:true,help:'read your mail',enabled:function(p){return !p.bash},man:MAILMAN,
   run:function(a,raw,w){
-    if(P.profile.bsd43&&!/^\/bin\//.test(w[0]||'')){bmail(a,raw,w,'bsd');return} /* 4.3BSD: mail is /usr/ucb/mail, Berkeley Mail; /bin/mail the old one */
+    if(P.profile.bsd43&&P.ranFrom(w[0]||'mail')!==P.find('/bin/mail',true)){bmail(a,raw,w,'bsd');return} /* 4.3BSD: mail along the path is /usr/ucb/mail, Berkeley Mail;
+      /bin/mail (by its path, ./mail in /bin, or first in path) the old one */
     binmail(a,raw,w,!!P.profile.irix);
   }});
 P.command({names:['Mail'],core:true,path:'/usr/sbin',noHelpFlag:true,help:'read your mail',enabled:function(p){return !!p.irix},man:MAILMAN, /* IRIX: Berkeley Mail; mail is System V's */

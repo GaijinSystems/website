@@ -2035,7 +2035,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
-  find:find,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
+  find:find,ranFrom:ranFrom,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
   root:ROOT,fileDate:FD,systemDate:SD,
   ctime:ctime,dateLine:dateLine,short:short,now:now,p2:p2,tz:tz,row:row,manPage:manPage,fill:PROFILE.fill,
   clear:function(){queue(function(){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent=''})},
@@ -2823,6 +2823,12 @@ function progThere(c){ /* is there still a file to run for c: where it was, or i
   var n=find(PATHS[c]+'/'+c,true);
   if(n&&n.type==='f')return true;
   return String(has(ENV,'PATH')?ENV.PATH:'').split(':').some(function(d){var x=find((d||'.')+'/'+c,true);return !!x&&x.type==='f'&&(x.bin||/x/.test(modeOf(x)))});
+}
+function ranFrom(w){ /* the file a command word runs: the path typed, or the first file of that name in a directory of PATH (execvp) */
+  if(w.indexOf('/')>=0)return find(w);
+  var D=String(has(ENV,'PATH')?ENV.PATH:'').split(':');
+  for(var i=0;i<D.length;i++){var n=find((D[i]||'.')+'/'+w);if(n&&n.type==='f')return n}
+  return null;
 }
 var SIGLIVE=false; /* the status now is a death by a signal (128+n), not an exit status: 4.3BSD's csh shows an exit status as a signed char (p_reason = w_retcode), a death by a signal as 0200+n */
 function runOne(s,words,src){
