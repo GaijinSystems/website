@@ -9,12 +9,12 @@ P.command({names:['who'],path:'/bin',
   run:function(a){
     if(P.profile.v7||P.profile.bsd43){ /* V7's who.c putline(): "%-8.8s %-8.8s" and the time straight after; who am i (any two words): only this terminal's.
                                            4.3BSD's is the same, on tty02, and puts the host's name and a ! before who am i's line */
-      var row=function(n,l,d){return n.slice(0,8).padEnd(8)+' '+l.padEnd(8)+P.short(d)},tt=P.profile.v7?'tty0':'tty02';
+      var row=function(n,l,d){return n.slice(0,8).padEnd(8)+' '+l.padEnd(8)+P.short(d)},tt=P.profile.tty;
       if(a.length===2){P.typeLine((P.profile.v7?'':P.st.hostname+'!')+row(P.st.user,tt,P.st.login));return}
       P.say([row(P.st.owner,'console',P.fileDate),row(P.st.user,tt,P.st.login)]);
       return;
     }
-    var me=P.st.user.padEnd(9)+(P.profile.irix?'ttyd2    ':P.profile.csh?'tty02    ':'tty0     ')+P.short(P.st.login); /* IRIX: serial port 2 is ttyd2 */
+    var me=P.st.user.padEnd(9)+P.profile.tty.padEnd(9)+P.short(P.st.login); /* IRIX: serial port 2 is ttyd2 */
     if(a[0]==='am'&&a[1]==='i'){P.typeLine((P.profile.perror?P.st.hostname+'!':'')+me);return}
     P.say([P.st.owner.slice(0,8).padEnd(9)+'console  '+P.short(P.consoleOn||P.fileDate),me]); /* consoleOn: when the owner logged in on the console, on a machine that has just booted */
   }});
@@ -73,13 +73,11 @@ P.command({names:['date'],path:'/bin',
      Berkeley Mail: 4.3BSD's /usr/ucb/Mail 5.2 and Debian's bsd-mailx 8.1.2: the headers, then the & prompt.
    On a machine with no mailbox the letter is only on SET-UP's MAIL page, unless the machine shows it itself. */
 var MB=null; /* the guest's mailbox: {path, style} */
-var DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MONS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-function p2(n){return String(n).padStart(2,'0')}
-function sentAt(){return new Date((P.st.login||P.now()).getTime()-36e5*3)} /* three hours before this login, as SET-UP's page has it */
-function zoneNum(d){var o=-d.getTimezoneOffset();return (o<0?'-':'+')+p2(Math.floor(Math.abs(o)/60))+p2(Math.abs(o)%60)}
+function p2(n){return P.p2(n)}
+function sentAt(){return P.mailSent()} /* three hours before this login, as SET-UP's page has it */
 function hms(d){return p2(d.getHours())+':'+p2(d.getMinutes())+':'+p2(d.getSeconds())}
-function arpa(d){return DAYS[d.getDay()]+', '+d.getDate()+' '+MONS[d.getMonth()]+' '+p2(d.getFullYear()%100)+' '+hms(d)+' '+P.tz()} /* sendmail 5's $b: arpadate() */
-function rfc(d){return DAYS[d.getDay()]+', '+p2(d.getDate())+' '+MONS[d.getMonth()]+' '+d.getFullYear()+' '+hms(d)+' '+zoneNum(d)} /* exim's tod_full */
+function arpa(d){return P.days[d.getDay()]+', '+d.getDate()+' '+P.months[d.getMonth()]+' '+p2(d.getFullYear()%100)+' '+hms(d)+' '+P.tz()} /* sendmail 5's $b: arpadate() */
+function rfc(d){return P.days[d.getDay()]+', '+p2(d.getDate())+' '+P.months[d.getMonth()]+' '+d.getFullYear()+' '+hms(d)+' '+P.zoneNum(d)} /* exim's tod_full */
 function gecos(u){var r=P.passwd&&P.passwd(u);return r&&r[4]?r[4].split(',')[0]:''}
 var SMSEQ=0; /* sendmail's queue ids, one for each letter */
 function letterFor(style,t,to,from,body,subj){ /* the letter as the machine's mailer appended it to the mailbox */
@@ -87,25 +85,25 @@ function letterFor(style,t,to,from,body,subj){ /* the letter as the machine's ma
   if(style==='svr3'){ /* IRIX 4.0.5: /bin/mail execs /usr/lib/sendmail (920330.SGI), whose local mailer ("mail -s -d user") writes the letter: From
                          with two spaces and ctime, Received with sendmail.cf's "for $u id $i; $b", Date, From, Message-Id (the time in GMT, the queue id,
                          the host), Apparently-To for a letter with no To:, then the letter (as machines/irix-1993/fs.js writes the owner's) */
-    var o=-t.getTimezoneOffset(),zn=(o<0?'-':'+')+p2(Math.floor(Math.abs(o)/60))+p2(Math.abs(o)%60),b=DAYS[t.getDay()]+', '+t.getDate()+' '+MONS[t.getMonth()]+' '+p2(Y%100)+' '+hms(t)+' '+zn;
+    var zn=P.zoneNum(t),b=P.days[t.getDay()]+', '+t.getDate()+' '+P.months[t.getMonth()]+' '+p2(Y%100)+' '+hms(t)+' '+zn;
     var G=new Date(t.getTime()+t.getTimezoneOffset()*6e4),qid='AA'+String(200+(T+(++SMSEQ))%99800).padStart(5,'0'),h=P.st.domain?host+'.'+P.st.domain:host;
     return ['From '+from+'  '+P.ctime(t)+' '+Y,'Received: by '+h+' (920330.SGI/920502.SGI)','\tfor '+to+' id '+qid+'; '+b,'Date: '+b,'From: '+from,
       'Message-Id: <'+p2(Y%100)+p2(G.getMonth()+1)+p2(G.getDate())+p2(G.getHours())+p2(G.getMinutes())+'.'+qid+'@'+h+'>'].concat(subj?['To: '+to,'Subject: '+subj]:['Apparently-To: '+to],[''],body,['']);
   }
   if(style==='bsd'){
     var id='AA'+String(T%100000).padStart(5,'0'),g=gecos(from),U=new Date(t.getTime()+t.getTimezoneOffset()*6e4);
-    return ['From '+from+' '+P.ctime(t)+' '+Y,'Received: by '+host+' (5.51/5.17)','\tid '+id+'; '+arpa(t),'Date: '+arpa(t),'From: '+from+(g?' ('+g+')':''),
+    return ['From '+from+' '+P.dateLine(t),'Received: by '+host+' (5.51/5.17)','\tid '+id+'; '+arpa(t),'Date: '+arpa(t),'From: '+from+(g?' ('+g+')':''),
       'Message-Id: <'+p2(Y%100)+p2(U.getMonth()+1)+p2(U.getDate())+p2(U.getHours())+p2(U.getMinutes())+'.'+id+'@'+host+'>','To: '+to].concat(subj?['Subject: '+subj]:[],[''],body,['']);
   }
   if(style==='exim'){
     var B62='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',b62=function(n,w){var o='';while(o.length<w){o=B62.charAt(n%62)+o;n=Math.floor(n/62)}return o},
       xid=b62(T,6)+'-'+b62(T*7919%62e9,11)+'-'+b62(T%14776336,4);
-    return ['From '+from+'@'+host+' '+DAYS[t.getDay()]+' '+MONS[t.getMonth()]+' '+p2(t.getDate())+' '+hms(t)+' '+Y,'Return-path: <'+from+'@'+host+'>','Envelope-to: '+to+'@'+host,
+    return ['From '+from+'@'+host+' '+P.days[t.getDay()]+' '+P.months[t.getMonth()]+' '+p2(t.getDate())+' '+hms(t)+' '+Y,'Return-path: <'+from+'@'+host+'>','Envelope-to: '+to+'@'+host,
       'Delivery-date: '+rfc(t),'Received: from '+from+' by '+host+' with local (Exim 4.98.2)','\t(envelope-from <'+from+'@'+host+'>)','\tid '+xid,'\tfor '+to+'@'+host+';','\t'+rfc(t),
       'To: '+to+'@'+host].concat(subj?['Subject: '+subj]:[],['MIME-Version: 1.0','Content-Type: text/plain; charset="UTF-8"','Content-Transfer-Encoding: 8bit','Message-Id: <E'+xid+'@'+host+'>',
       'From: '+from+'@'+host,'Date: '+rfc(t),''],body,['']);
   }
-  return ['From '+from+' '+P.ctime(t)+' '+Y].concat(body,['']); /* V7 */
+  return ['From '+from+' '+P.dateLine(t)].concat(body,['']); /* V7 */
 }
 function escFrom(L){return L.map(function(l){var x=P.lineOf(l);return /^From /.test(x[0])?['>'+x[0],x[1]||'',x[2]]:l})} /* a line of the letter that would start a new one */
 P.mailbox=function(o){ /* deliver the letter: from a machine's setup, once the file tree is there */

@@ -47,15 +47,15 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
        ("Aflg = getuid() == 0") */
     var almost=v7||/A/.test(fl)||P.profile.bsd43&&P.isRoot();
     function order(x,y,kx,ky){var r=byTime&&x.date-y.date?(y.date>x.date?1:-1):kx<ky?-1:kx>ky?1:0;return rev?-r:r}
-    var GN=new Map(); /* -g: each owner's group name, looked up once */
+    var GN=new Map(),IDS=new Map(); /* -g: each owner's group name, looked up once; IDS: IRIX's owners and groups, the same */
     function row(name,n){ /* -l's row; with -g, the group /etc/group gives the owner's group number in /etc/passwd ("%-6d" when it has none) */
       if(P.profile.bsd43&&/g/.test(fl)){ /* 4.3BSD's -g: the group too, after the owner (its number when /etc/group has none) */
-        if(!GN.has(n.owner)){var pb=P.colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],gb=pb?pb[3]:'0',hb=P.colonRows('/etc/group').filter(function(r){return r[2]===gb})[0];GN.set(n.owner,hb?hb[0]:gb)}
+        if(!GN.has(n.owner)){var pb=P.pwnam(n.owner),gb=pb?pb[3]:'0',hb=P.colonRows('/etc/group').filter(function(r){return r[2]===gb})[0];GN.set(n.owner,hb?hb[0]:gb)}
         return P.longRow(name,n,GN.get(n.owner));
       }
-      if(P.profile.irix){var go=/g/.test(fl),oo=/o/.test(fl);return P.longRow(name,n,{own:oo||!go,grp:go||!oo,num:/n/.test(fl)})} /* SVR3.1's ls.c: -o and -g leave out the other, -n gives numbers */
+      if(P.profile.irix){var go=/g/.test(fl),oo=/o/.test(fl);return P.longRow(name,n,{own:oo||!go,grp:go||!oo,num:/n/.test(fl),ids:IDS})} /* SVR3.1's ls.c: -o and -g leave out the other, -n gives numbers */
       if(!grp)return P.longRow(name,n);
-      if(!GN.has(n.owner)){var pw=P.colonRows('/etc/passwd').filter(function(r){return r[0]===n.owner})[0],gid=pw?pw[3]:'0',g=P.colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];GN.set(n.owner,g?g[0]:gid)}
+      if(!GN.has(n.owner)){var pw=P.pwnam(n.owner),gid=pw?pw[3]:'0',g=P.colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];GN.set(n.owner,g?g[0]:gid)}
       return P.longRow(name,Object.assign({},n,{owner:GN.get(n.owner)}));
     }
     if(!want.length)want=['.'];

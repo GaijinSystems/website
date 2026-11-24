@@ -38,7 +38,7 @@ function sysvMkdir(a){ /* SVR3's mkdir.c: mkdir [-m mode] [-p] dirname ...; acce
   if(!a.length||bad){P.typeLine('mkdir: usage: mkdir [-m mode] [-p] dirname ...','err');P.status(2);return}
   if(m!==null&&!/^[0-7]*$/.test(m)){P.typeLine('Invalid mode.','err');P.status(2);return}
   var mode=m!==null?parseInt(m||'0',8)&511:null,failed=false;
-  function modeStr(){if(mode===null)return P.newMode('d');var r='rwxrwxrwx',o='d';for(var i=0;i<9;i++)o+=mode&(256>>i)?r.charAt(i):'-';return o}
+  function modeStr(){return mode===null?P.newMode('d'):P.modeText(mode,'d')}
   function make(abs){P.put(abs,'d',{owner:P.st.user,date:P.now(),mode:modeStr()})}
   w.forEach(function(d){
     d=d.replace(/(.)\/+$/,'$1');
@@ -154,13 +154,6 @@ function bytesFor(n,to){ /* what a copy of n writes: its lines; a program, which
   var L=P.text(n),t=P.find(to,true);
   return !L.length&&t&&t.disk&&P.fsize(n)?['\u0000']:L;
 }
-function modeText(m){ /* permission bits as ls shows them: 04755 is -rwsr-xr-x */
-  var r='rwxrwxrwx',o='-';
-  for(var i=0;i<9;i++)o+=m&(256>>i)?r.charAt(i):'-';
-  o=o.split('');
-  if(m&2048)o[3]=o[3]==='x'?'s':'S';if(m&1024)o[6]=o[6]==='x'?'s':'S';if(m&512)o[9]=o[9]==='x'?'t':'T';
-  return o.join('');
-}
 function copied(n,t,made){ /* what a copy t of n has besides the bytes cp wrote: a program is the program (its size, and it runs as the one it
   was copied from, under its new name); a file cp made has n's mode less the umask, as creat(2) or open(2) with n's mode makes it (V7's and
   4.3BSD's cp.c: creat(target, mode); GNU's cp without -p drops the set-user and set-group bits as well), and one already there keeps its own */
@@ -168,7 +161,7 @@ function copied(n,t,made){ /* what a copy t of n has besides the bytes cp wrote:
   if(typeof n.raw==='string'){t.raw=n.raw;t.size=n.raw.length}
   if(n.bin){t.bin=n.bin;t.prog=n.prog||n.name;t.size=P.fsize(n);if(n.store)t.store=n.store} /* store: where a program made on the machine keeps its bytes */
   else if(t.bin){delete t.bin;delete t.prog;delete t.store}
-  if(made&&t.mode&&t.mode.length===10)t.mode=modeText(parseInt(P.octMode(n),8)&~P.umask()&(P.profile.bash?511:4095));
+  if(made&&t.mode&&t.mode.length===10)t.mode=P.modeText(P.modeBits(P.modeOf(n))&~P.umask()&(P.profile.bash?511:4095));
 }
 function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
   if(n.prot||!P.may(n,'r')){P.typeLine("cp: cannot open '"+src+"' for reading: Permission denied",'err');return false}
@@ -182,7 +175,7 @@ function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
   }
   var t=P.find(to);
   copied(n,t,made&&!o.keep);
-  if(o.keep&&t&&!t.dev){t.date=n.date;if(n.mode)t.mode=n.mode;if(P.st.user==='root')t.owner=n.owner;else if((n.owner||'root')!==P.st.user)t.mode=modeText(parseInt(P.octMode(n),8)&511)} /* -p: one it cannot give n's owner loses the set-id bits (copy.c) */
+  if(o.keep&&t&&!t.dev){t.date=n.date;if(n.mode)t.mode=n.mode;if(P.st.user==='root')t.owner=n.owner;else if((n.owner||'root')!==P.st.user)t.mode=P.modeText(P.modeBits(P.modeOf(n))&511)} /* -p: one it cannot give n's owner loses the set-id bits (copy.c) */
   return true;
 }
 function copyDir(src,n,to,tn,o){ /* cp -r: the folder, then what is in it, in the order the folder lists them; a link is copied as a link */
@@ -1143,7 +1136,7 @@ cmd('make','maintain program groups','make [ name ... ]','brings each name up to
 });
 cmd('true','succeed','true','does nothing, successfully.',function(){P.status(0)});
 cmd('false','fail','false','does nothing, unsuccessfully.',function(){P.status(1)});
-cmd('tty','print the name of this terminal','tty','prints the name of this terminal.',function(){P.typeLine(P.profile.irix?'/dev/ttyd2':P.profile.csh?'/dev/tty02':'/dev/tty0')}); /* IRIX: the serial ports are ttyd1 to ttyd4 */
+cmd('tty','print the name of this terminal','tty','prints the name of this terminal.',function(){P.typeLine('/dev/'+P.profile.tty)}); /* IRIX: the serial ports are ttyd1 to ttyd4 */
 cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
   var D=['with a speed in baud, such as 300, 1200 or 9600, runs the line at that speed: ten bits a character, and you can read along. stty 0 goes back to normal. with no speed, reports it.'];
   if(!pr.teletype)return [null,D];
@@ -1358,9 +1351,8 @@ function execBash(w){ /* dash: no options, a name with no / is looked for in PAT
     if(why&&!dash){P.typeLine(at+c+': '+why,'err');if(why!=='No such file or directory')P.typeLine(at+'exec: '+c+': cannot execute: '+why,'err')}
   }
   else{
-    var D=(P.has(P.env,'PATH')?P.env.PATH:'').split(':');
-    for(var k=0;k<D.length&&!n;k++){var x=P.find((D[k]||'.')+'/'+c);if(x&&x.type==='f'&&(x.bin||/x/.test(P.modeOf(x)))&&P.may(x,'x'))n=x}
-    if(!n)why='not found';
+    var hit=P.pathFind(c,function(x){return P.execOk(x)&&P.may(x,'x')},'',true);
+    if(hit)n=hit.n;else why='not found';
   }
   if(why){
     if(dash||c.indexOf('/')<0)P.typeLine(at+'exec: '+c+': '+why,'err');
@@ -1414,8 +1406,9 @@ builtin(['.'],function(a,raw,words){ /* . file: its commands, read and run by th
   var bash=P.profile.bash,me=words[0],f=words[1];
   function no(m,st){P.typeLine(m,'err');P.status(st||1)}
   if(f===undefined){if(bash){no(P.bashAt()+me+': filename argument required');P.typeLine(me+': usage: '+me+' filename [arguments]','err');P.queue(function(){P.status(2)})}return}
-  var at=f.indexOf('/')>=0?[f]:(P.env.PATH||'').split(':').map(function(d){return (d||'.')+'/'+f}).concat(bash?[f]:[]),n=null,i;
-  for(i=0;i<at.length;i++){var x=P.unread(P.find(at[i]));if(x&&(x.type!=='d'||f.indexOf('/')>=0)){n=x;break}}
+  var n=null,x;
+  if(f.indexOf('/')>=0)n=P.unread(P.find(f))||null;
+  else{var hit=P.pathFind(f,function(x){return x.type!=='d'},'',true);if(hit)n=P.unread(hit.n);else if(bash&&(x=P.unread(P.find(f)))&&x.type!=='d')n=x}
   if(!n){if(bash)no(P.bashAt()+f+': No such file or directory');else shErr(f+': not found');return}
   if(n.type==='d'){if(bash)no(P.bashAt()+me+': '+f+': is a directory');else shErr(f+': not found');return}
   if(n.prot){if(dash())no(P.bashAt()+me+': cannot open '+f+': Permission denied',2);else if(bash)no(P.bashAt()+f+': Permission denied');else shErr(f+': not found');return} /* dash: sh: 1: .: cannot open f: Permission denied */
