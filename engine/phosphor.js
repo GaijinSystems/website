@@ -1651,9 +1651,7 @@ function newMode(type){ /* what creat(2) and mkdir make on V7: 0666 or 0777 less
 var WROTE=new WeakMap();WROTE.n=0;
 function diskFull(by,path){ /* the lines a write that did not fit gets. by: the program whose write it was (else the command now); path: the file */
   if(by===undefined)by=CURRENT;
-  if(PROFILE.diskFull)return PROFILE.diskFull;
-  if(PROFILE.dcl)return '%SYSTEM-F-EXDISKQUOTA, disk quota exceeded';
-  if(PROFILE.dos)return 'Insufficient disk space';
+  if(PROFILE.diskFull)return PROFILE.diskFull; /* the machine's or site's "disk full:" (each DCL and DOS-style machine sets its own) */
   var nm=path?(path.indexOf(ST.cwd+'/')===0&&ST.cwd!=='/'?path.slice(ST.cwd.length+1):path):''; /* the name as typed, near enough: from here, or from / */
   var own=PH.diskFull&&PH.diskFull(by,nm,path); /* the machine's own words for it (PH.diskFull(program, name, path): the lines, or nothing for these below) */
   if(typeof own==='string')return own;
