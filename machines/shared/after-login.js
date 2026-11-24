@@ -9,29 +9,33 @@ Phosphor.setup(function(P){
   W.boot=function(){held=!!(start&&start());return held};
   W.resume=function(pick){held=false;return resume(pick)};
   function send(e){mine=true;kb.dispatchEvent(e);mine=false}
+  function typed(v){kb.value=v;send(new Event('input',{bubbles:true}))} /* v in the line, as if typed */
+  function enter(){send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))}
+  function idle(){return term.classList.contains('idle')}
+  function tail(){var t='',n=out.lastChild;while(n&&t.length<4){t=n.textContent+t;n=n.previousSibling}return t.slice(-4)} /* the output's last four characters, read from its last lines alone */
   function touched(e){ /* the visitor's own keys, wherever the page has them: not a bare Shift, Ctrl or Alt, nor a shortcut */
     if(mine||theirs)return;
     if(e.type==='keydown'&&(/^(Shift|Control|Alt|Meta|CapsLock|AltGraph)$/.test(e.key)||e.ctrlKey||e.metaKey))return;
     theirs=true;
-    if(i>0&&kb.value.toLowerCase()===C.slice(0,i)){kb.value='';send(new Event('input',{bubbles:true}))} /* not "ma" left in their line */
+    if(i>0&&kb.value.toLowerCase()===C.slice(0,i))typed(''); /* not "ma" left in their line */
   }
   document.addEventListener('keydown',touched,true);
   ['input','paste'].forEach(function(t){kb.addEventListener(t,touched,true)});
-  function up(){return !theirs&&term.classList.contains('idle')&&out.lastElementChild===line} /* still that first prompt, untouched */
+  function up(){return !theirs&&idle()&&out.lastElementChild===line} /* still that first prompt, untouched */
   function key(){
     if(!up()||kb.value.toLowerCase()!==C.slice(0,i))return;
-    if(i<C.length){kb.value=C.slice(0,++i);send(new Event('input',{bubbles:true}));setTimeout(key,110);return}
-    setTimeout(function(){if(up()&&kb.value.toLowerCase()===C){send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));i=0;setTimeout(leave,300)}},300);
+    if(i<C.length){typed(C.slice(0,++i));setTimeout(key,110);return}
+    setTimeout(function(){if(up()&&kb.value.toLowerCase()===C){enter();i=0;setTimeout(leave,300)}},300);
   }
   /* then Return at mail's "?" after the letter, as its reader would: V7's mail goes on to the next letter, and after the last
      it ends, the letter kept, so the visitor is at the shell's prompt with the letter above it. Not if they have typed meanwhile,
      nor when there was no mail (no "?") */
   function leave(){
     if(theirs)return;
-    var idle=term.classList.contains('idle'),tail=out.textContent.slice(-4);
-    if(idle&&/\$\s*$/.test(tail))return; /* no letter: mail said so and the shell is back */
-    if(!idle||!/\?\s*$/.test(tail)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
-    setTimeout(function(){if(!theirs&&!kb.value&&term.classList.contains('idle'))send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))},600);
+    var on=idle(),t=tail();
+    if(on&&/\$\s*$/.test(t))return; /* no letter: mail said so and the shell is back */
+    if(!on||!/\?\s*$/.test(t)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
+    setTimeout(function(){if(!theirs&&!kb.value&&idle())enter()},600);
   }
-  (function ready(){if(theirs)return;if(held||!term.classList.contains('idle')){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
+  (function ready(){if(theirs)return;if(held||!idle()){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
 });
