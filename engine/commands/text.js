@@ -147,7 +147,8 @@ function gnuCp(a){
   if(n.type==='d'){copyDir(src,n,to,tn,o);return}
   if(!there&&/\/$/.test(tn)){P.typeLine("cp: cannot create regular file '"+tn+"': Not a directory",'err');return}
   if(there===n){P.typeLine("cp: '"+src+"' and '"+tn+"' are the same file",'err');return}
-  if(there&&there.type==='d'){P.typeLine("cp: cannot overwrite directory '"+tn+"' with non-directory",'err');return}
+  if(a[1]===''){P.typeLine("cp: cannot create regular file '': No such file or directory",'err');return} /* Linux: an empty name is no file at all */
+  if(there&&there.type==='d'){P.typeLine("cp: cannot overwrite directory '"+tn+"' with non-directory '"+src+"'",'err');return}
   copyFile(src,n,to,tn,o);
 }
 function bytesFor(n,to){ /* what a copy of n writes: its lines; a program, which has none here, onto a disk still writes its bytes */
@@ -161,7 +162,7 @@ function copied(n,t,made){ /* what a copy t of n has besides the bytes cp wrote:
   if(typeof n.raw==='string'){t.raw=n.raw;t.size=n.raw.length}
   if(n.bin){t.bin=n.bin;t.prog=n.prog||n.name;t.size=P.fsize(n);if(n.store)t.store=n.store} /* store: where a program made on the machine keeps its bytes */
   else if(t.bin){delete t.bin;delete t.prog;delete t.store}
-  if(made&&t.mode&&t.mode.length===10)t.mode=P.modeText(P.modeBits(P.modeOf(n))&~P.umask()&(P.profile.bash?511:4095));
+  if(made&&t.mode&&t.mode.length===10)t.mode=P.modeText(P.modeBits(P.modeOf(n))&~P.umask()&(P.profile.bash||P.profile.bsd43&&!P.isRoot()&&P.fsize(n)>0?511:4095)); /* 4.3BSD: cp's writes, by anyone but root, take the set-id bits off again (sys_inode.c rwip()); an empty file keeps them */
 }
 function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
   if(n.prot||!P.may(n,'r')){P.typeLine("cp: cannot open '"+src+"' for reading: Permission denied",'err');return false}
@@ -210,7 +211,7 @@ function gnuMv(a){
   if(!there&&/\/$/.test(tn)&&n.type!=='d'){say('Not a directory');return}
   if(there===n&&from===P.pathOf(there)){P.typeLine("mv: '"+src+"' and '"+tn+"' are the same file",'err');return}
   if(n.type==='d'&&(to+'/').indexOf(was+'/')===0){P.typeLine("mv: cannot move '"+src+"' to a subdirectory of itself, '"+tn+"'",'err');return}
-  if(other&&there.type==='d'&&n.type!=='d'){P.typeLine("mv: cannot overwrite directory '"+tn+"' with non-directory",'err');return}
+  if(other&&there.type==='d'&&n.type!=='d'){P.typeLine("mv: cannot overwrite directory '"+tn+"' with non-directory '"+src+"'",'err');return}
   if(other&&there.type!=='d'&&n.type==='d'){P.typeLine("mv: cannot overwrite non-directory '"+tn+"' with directory '"+src+"'",'err');return}
   if(there&&there.dev){P.typeLine("mv: inter-device move failed: '"+src+"' to '"+tn+"'; unable to remove target: Permission denied",'err');return} /* /dev is a file system of its own */
   if(!n.prot&&(P.immutable(from)||P.immutable(to)&&there!==n)){P.notPermitted('mv',src,tn);return}
@@ -301,10 +302,13 @@ cmd('chmod','change who may do what to a file','chmod mode file ...',['mode is a
 });
 function newMode(spec,m){ /* the mode string m after spec, or null when spec is no mode */
   var t=m.charAt(0),b=m.slice(1).split('').map(function(c,i){return /[rwxst]/.test(c)&&!(i%3===2&&/[ST]/.test(c))}),sp=[/[sS]/.test(m.charAt(3)),/[sS]/.test(m.charAt(6)),/[tT]/.test(m.charAt(9))];
-  if(/^[0-7]{1,4}$/.test(spec)){
+  if(/^[0-7]+$/.test(spec)){ /* an octal mode is the whole mode, set-id and sticky bits too: V7's, 4.3BSD's and System V's abs() is what chmod(2) gets.
+                               GNU's keeps a folder's set-user-ID and set-group-ID bits unless it has five digits or more (chmod 00755) */
     var v=parseInt(spec,8);
+    if(P.profile.bash&&v>4095)return null;
     b=b.map(function(x,i){return !!(v&(256>>i))});
-    if(spec.length===4)sp=[!!(v&2048),!!(v&1024),!!(v&512)];
+    var given=[!!(v&2048),!!(v&1024),!!(v&512)];
+    sp=P.profile.bash&&t==='d'&&spec.length<5?[sp[0]||given[0],sp[1]||given[1],given[2]]:given;
   }
   else{
     var C=spec.split(',');
@@ -1241,7 +1245,7 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap;if(V)V.fresh();shRun(a,raw);P.queue(function(){back();if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
+},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 function shRun(a,raw){
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0));return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
@@ -1650,6 +1654,7 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
   if(r[0].charAt(0)==='-'){
     var f=r.shift();
     if(!(f==='--'&&!oldSh())&&/[^xnvtsierku]/.test(f.slice(1))){shErr(f+': bad option(s)');return} /* -- ends the flags on System V's sh */
+    if(P.bourne.v7sh())P.xtrace(/x/.test(f)); /* V7's options(): any set -flags clears -x and -v first, then sets those given (set +x is $1) */
   }
   if(r.length)P.args([P.args()[0]].concat(r));
   P.status(0);
