@@ -98,7 +98,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
     var F=[];
     want.forEach(function(w){
       var n=P.find(w),l=P.find(w,true,true,true),isLink=l&&l.type==='s'&&!/\/$/.test(w)&&(long||!n||n.type!=='d'); /* a symbolic link: lstat's, unless it names a folder and there is no -l */
-      if(!isLink&&!n){L.push([w+' not found','err']);return}
+      if(!isLink&&!n){L.push(v7?w+' not found':[w+' not found','err']);return} /* V7's ls.c gstat(): printf, to the standard output, and it still exits 0; 4.3BSD's and System V's to the error output */
       F.push({w:w,n:isLink?l:n,link:isLink,dir:!isLink&&!self&&n.type==='d'});
     });
     if(force&&!(bsd&&self))F.forEach(function(f){f.dir=true});
@@ -125,7 +125,7 @@ P.command({names:['ls'],core:true,help:'list files',path:'/bin',
                       after it, as it cannot open it: "can not access directory" */
         if(bsd){if(d.up)L.push('');else gap();L.push([name+' unreadable','err']);continue}
         if(d.title){gap();L.push(name+':')}
-        if(v7){L.push([name+' unreadable','err']);continue}
+        if(v7){L.push(name+' unreadable');continue} /* V7's readdir(): printf too */
         L.push(['can not access directory '+name,'err']);continue;
       }
       var ents;

@@ -1245,11 +1245,16 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
+},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.trapExit();P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 function shRun(a,raw){
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0));return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
-  var c=a[0]==='-c'&&/^\s*\S+\s+(?:-c|'-c')\s+(.*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
+  var fl='';
+  while(a.length>1&&/^-[xvenuc]+$/.test(a[0])&&!/c/.test(fl)&&(P.profile.bash||!fl)){fl+=a[0].slice(1);a=a.slice(1)} /* sh -x file, sh -xc 'cmd': the flags as set takes
+     them; -x traces the commands it runs. V7's and System V's options() read only the first word (sh -x -c cmd runs a file -c, as V7 under simh shows), dash and bash all of them */
+  if(/x/.test(fl))P.xtrace(true);
+  if(/c/.test(fl))a=['-c'].concat(a);
+  var c=/c/.test(fl)&&/^\s*\S+\s+(?:-[xvenu]*c[xvenu]*\s+|-[xvenu]+\s+)*?(?:-[xvenu]*c[xvenu]*|'-c')\s+(.*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
   if(c&&P.profile.bash&&a.length>1){var me=P.nameOf((raw||'sh').trim().split(/\s+/)[0]);P.runScript(a[1].split('\n'),[a.length>2?a[2]:me].concat(a.slice(3)));return} /* bash -c 'string' [name [arg ...]]: name is $0 (else the shell's own), the rest $1 on */
   if(c){P.runScript([P.unquote(c[1])]);return}
   var n=P.unread(P.find(a[0]));
@@ -1650,12 +1655,14 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
     P.say(O);return;
   }
   if(!a.length){var h=P.homeVar();P.say((h===null||P.has(P.env,'HOME')?[]:['HOME='+h]).concat(['IFS=','LOGNAME='+P.st.user,'PS1=$ ','PS2=> ']).concat(P.envRows()).concat(fnRows()));return} /* HOME: not when it is unset (Debian), nor twice when it is a variable */
-  var r=a.slice();
+  var r=a.slice(),sv=P.profile.irix&&P.bourne.sh();
   if(r[0].charAt(0)==='-'){
     var f=r.shift();
     if(!(f==='--'&&!oldSh())&&/[^xnvtsierku]/.test(f.slice(1))){shErr(f+': bad option(s)');return} /* -- ends the flags on System V's sh */
     if(P.bourne.v7sh())P.xtrace(/x/.test(f)); /* V7's options(): any set -flags clears -x and -v first, then sets those given (set +x is $1) */
+    else if(sv&&f==='-')P.xtrace(false);else if(sv&&/x/.test(f))P.xtrace(true); /* SVR3's args.c options(): set - turns -x and -v off, -x sets it, and the others stay */
   }
+  else if(sv&&r[0].charAt(0)==='+'){if(/x/.test(r.shift()))P.xtrace(false)} /* set +x: off */
   if(r.length)P.args([P.args()[0]].concat(r));
   P.status(0);
 });

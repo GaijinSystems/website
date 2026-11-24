@@ -157,6 +157,8 @@ P.command({names:['exit','logout'],help:'log out',
     if(P.unsu())return; /* out of su, back to who you were */
     if(P.stoppedWarn())return; /* There are stopped jobs. */
     if(P.v7&&P.v7.trap[0]){var t0=P.v7.trap[0];P.v7.trap=[];P.exec(t0);P.queue(function(){P.logout()});return} /* V7's exitsh(): trap 0's command, at the shell's end */
+    if(a[0]!==undefined)P.status((parseInt(a[0],10)||0)&255,false);
+    if(P.exitTrap(function(){P.logout()}))return; /* bash's and dash's EXIT trap, with $? the exit's status */
     P.logout();
   }});
 
