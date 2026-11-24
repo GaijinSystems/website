@@ -171,7 +171,9 @@ P.command({names:['cat'],core:true,help:'print a file',path:'/bin',
       while(a.length&&/^-./.test(a[0])&&'unbsvet'.indexOf(a[0].charAt(1))>=0){o+=a[0].charAt(1);a=a.slice(1)} /* cat.c: argv[1][1] alone counts (-et is -e); a letter it does not know ends the options, and that word is a file */
       if(o){
         var b=/b/.test(o),num=b||/n/.test(o),sq=/s/.test(o),e=/e/.test(o),t=/t/.test(o),v=e||t||/v/.test(o),k=0,blank=false;
-        var vis=function(l){if(!v)return l;var r='';for(var i=0;i<l.length;i++){var c=l.charCodeAt(i)&255;if(c===9&&!t){r+='\t';continue}if(c>=128){r+='M-';c-=128}r+=c<32?'^'+String.fromCharCode(c+64):c===127?'^?':String.fromCharCode(c)}return r};
+        var raw=false,vis=function(l){if(!v)return l;var r='';l=raw?l:bytes(l);for(var i=0;i<l.length;i++){var c=l.charCodeAt(i)&255;if(c===9&&!t){r+='\t';continue}if(c>=128){r+='M-';c-=128}r+=c<32?'^'+String.fromCharCode(c+64):c===127?'^?':String.fromCharCode(c)}return r};
+        var bytes=function(l){ /* a character past ASCII is the bytes of its UTF-8, as the terminal sent them and wc -c counts them; a file a program wrote as bytes (raw) is a byte a character */
+          if(!/[^\x00-\x7f]/.test(l))return l;try{return unescape(encodeURIComponent(l))}catch(e){return unescape(encodeURIComponent(l.replace(/[\ud800-\udfff]/g,'\ufffd')))}};
         show=function(L){var R=[];L.forEach(function(l,i){
           if(sq&&l===''){if(blank)return;blank=true}else blank=false;
           var x=vis(l)+(e&&!(L.open&&i===L.length-1)?'$':'');
@@ -184,7 +186,8 @@ P.command({names:['cat'],core:true,help:'print a file',path:'/bin',
       var n=P.unread(P.find(x));
       if(!n||n.prot||n.type==='d')P.oops('',x,n,P.profile.irix?'cat: cannot open '+x:"cat: can't open "+x); /* SVR3.1's cat.c: cannot open */
       else if(n.bin)P.typeLine('^G^A^@^@^D^P^@^@^@^@^@^@^A^@'+n.name+'^@^H^@^@','dim');
-      else if(n.body){if(o)show(P.text(n));else P.say(P.body(n))}
+      else if(P.zeroDev(n))P.zeroFlow(Infinity); /* NULs until ^C */
+      else if(n.body){if(o){raw=!!n.raw;show(P.text(n));raw=false}else P.say(P.body(n))}
     });
   }});
 

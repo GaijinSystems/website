@@ -430,7 +430,13 @@ b43(['repeat'],function(a,raw,words){ /* repeat count command: the command count
   var w=words.slice(1);
   if(w.length<2){P.failed('repeat: Too few arguments.');return}
   if(!/^-?\d+$/.test(w[0])){P.failed('Badly formed number.');return}
-  for(var i=0;i<+w[0];i++)P.exec(w.slice(1).map(P.shQuote).join(' '));
+  var n=+w[0],cmd=w.slice(1).map(P.shQuote).join(' '),t=Date.now(),k=0;
+  (function next(i){ /* one after another, each once the last is done, as sh.func.c's dorepeat runs them; ^C stops the rest */
+    if(i>=n)return;
+    P.exec(cmd);
+    P.queue(function(){if(++k%64&&Date.now()-t<40)return;t=Date.now();return P.sleep(0)}); /* now and then the page's own turn, so that ^C can reach it */
+    P.queue(function(){next(i+1)});
+  })(0);
 });
 b43(['nohup','onintr'],function(a,raw,words){P.failed(words[0]+": Can't from terminal.")}); /* only in a script, with no command: at the terminal they would do nothing */
 function seek(type,goal,name){ /* search(): at the terminal, lines read after a "? " until the one looked for (the label, the case that matches the word,

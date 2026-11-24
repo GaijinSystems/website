@@ -931,6 +931,8 @@ cmd('head','print the first lines','head [ -n ] [ file ... ]',function(pr){
     var std=x.f==='-'&&P.profile.bash,n=!std&&P.unread(P.find(x.f));
     if(!std&&(!n||n.type==='d'||n.prot)){P.input([x.f],function(){});return} /* it says so */
     if(many)P.say((first?[]:['']).concat(['==> '+(std?'standard input':x.f)+' <==']));first=false; /* write_header: before it reads */
+    if(!std&&P.zeroDev(n)){ /* /dev/zero: -c N is N NULs, as -z -n N is (each NUL ends a line); lines that end at a newline never do, nor does all but the last N */
+      P.zeroFlow(o.c!==null?(o.c<0?Infinity:o.c):o.z&&x.n>=0||x.n===0?x.n:Infinity);return}
     P.input(std?[]:[x.f],function(L){P.say(headOf(L,x.n,o.c,o.z))});
   })});
   if(o.err){o.err.forEach(function(l){P.typeLine(l,'err')});P.status(1)}
