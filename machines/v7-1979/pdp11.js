@@ -22,7 +22,7 @@ var EPERM=1,ENOENT=2,ESRCH=3,EINTR=4,EIO=5,ENXIO=6,E2BIG=7,ENOEXEC=8,EBADF=9,ECH
     EFBIG=27,ENOSPC=28,ESPIPE=29,EROFS=30,EMLINK=31,EPIPE=32;
 var SIGHUP=1,SIGINT=2,SIGQUIT=3,SIGINS=4,SIGTRC=5,SIGIOT=6,SIGEMT=7,SIGFPT=8,SIGKIL=9,SIGBUS=10,SIGSEG=11,SIGSYS=12,SIGPIPE=13,
     SIGCLK=14,SIGTRM=15,NSIG=17;
-var USIZE=16,SSIZE=20,SINCR=20,NOFILE=20,NCARGS=5120,MAXMEM=64*32;
+var USIZE=16,SSIZE=20,SINCR=20,NOFILE=20,NCARGS=5120,MAXMEM=64*32,MAXUPRC=25,NPROC=150,PIPSIZ=4096;
 function ctos(x){return (x+127)>>7} /* clicks (64 bytes) to 8K segments */
 function btoc(x){return ((x>>>0)+63)>>>6}
 
@@ -630,16 +630,13 @@ function Kernel(host){
     for(var i=0;i<n;i++){var a=(buf+i)&0xffff;if(q.dmap[a>>6]!==2)return done(-EFAULT);q.d[a]=data[f.off+i]}
     f.off+=n;done(n);
   };
-  K.write=function(q,fd,buf,cnt){
+  K.write=function(q,fd,buf,cnt,done){ /* the count written, or -errno; a pipe gives it to done(n) instead, now or later */
     var f=ufd(q,fd);if(!f||!f.w)return -EBADF;
     var b=new Uint8Array(cnt);
     for(var i=0;i<cnt;i++){var a=(buf+i)&0xffff;if(!q.dmap[a>>6])return -EFAULT;b[i]=q.d[a]}
     if(f.nul)return cnt;
     if(f.tty){K.out(q,b,f);return cnt}
-    if(f.pipe){
-      if(!f.pipe.readers){K.psignal(q,SIGPIPE);return -EPIPE}
-      var pb=f.pipe;var nb=new Uint8Array(pb.len+cnt);nb.set(pb.buf.subarray(pb.pos,pb.pos+pb.len));nb.set(b,pb.len);pb.buf=nb;pb.pos=0;pb.len+=cnt;wakePipe(pb);return cnt;
-    }
+    if(f.pipe)return pipeWrite(q,f.pipe,b,0,done);
     var ino=f.ino,end=f.off+cnt;
     if(end>1048576)return -EFBIG;
     if(end>ino.data.length){var d2=new Uint8Array(Math.max(end,ino.data.length*2,512));d2.set(ino.data.subarray(0,ino.len));ino.data=d2}
@@ -656,10 +653,23 @@ function Kernel(host){
     }
     var n=Math.min(cnt,pb.len);
     for(var i=0;i<n;i++)q.d[(buf+i)&0xffff]=pb.buf[pb.pos+i];
-    pb.pos+=n;pb.len-=n;done(n);
+    pb.pos+=n;pb.len-=n;
+    if(!pb.len){pb.pos=0;wakePipe(pb)} /* the reader has caught up: the pipe is empty again, and a writer waiting goes on */
+    done(n);
+  }
+  function pipeWrite(q,pb,b,off,done){ /* pipe.c writep: a pipe holding PIPSIZ bytes or more puts the writer to sleep until it is read empty */
+    for(;;){
+      if(off===b.length)return done(b.length);
+      if(!pb.readers){K.psignal(q,SIGPIPE);return done(-EPIPE)}
+      var size=pb.pos+pb.len;
+      if(size>=PIPSIZ){q.state='sleep';q.waiting=pb;q.wake=function(intr){q.wake=null;q.waiting=null;if(intr)return done(-EINTR);pipeWrite(q,pb,b,off,done)};return}
+      var n=Math.min(b.length-off,PIPSIZ);
+      if(size+n>pb.buf.length){var nb=new Uint8Array(2*PIPSIZ);nb.set(pb.buf.subarray(pb.pos,size));pb.buf=nb;pb.pos=0;size=pb.len}
+      pb.buf.set(b.subarray(off,off+n),size);pb.len+=n;off+=n;wakePipe(pb);
+    }
   }
   K.pipe=function(q){
-    var pb={buf:new Uint8Array(0),pos:0,len:0,readers:1,writers:1};
+    var pb={buf:new Uint8Array(2*PIPSIZ),pos:0,len:0,readers:1,writers:1};
     var a=falloc(q,{pipe:pb,r:true,count:1});if(a<0)return [a];
     var b=falloc(q,{pipe:pb,w:true,count:1});if(b<0){q.fd[a]=null;return [b]}
     return [a,b];
@@ -777,13 +787,17 @@ function Kernel(host){
     switch(code){
     case 1:K.exit(q,a[0]&255);return [0]; /* exit */
     case 2: /* fork */
-      var c=K.newProc(q);c.r[0]=q.pid;c.C=0; /* the child goes on at the instruction after the sys */
-      q.r[7]=(q.r[7]+2)&0xffff; /* the parent skips it */
+      /* sys1.c fork's limits: not root, no more than MAXUPRC processes of the user's (the login shell that runs the program
+         is one of them), and never the last slot of NPROC; it fails with EAGAIN, "No more processes" */
+      var mine=1;procs.forEach(function(x){if(x.uid===q.uid)mine++});
+      q.r[7]=(q.r[7]+2)&0xffff; /* the parent skips the instruction after the sys, whether it fails or not */
+      if(procs.length>=NPROC-1&&(q.uid||procs.length>=NPROC)||q.uid&&mine>MAXUPRC)return -EAGAIN;
+      var c=K.newProc(q);c.r[0]=q.pid;c.C=0;c.r[7]=(q.r[7]-2)&0xffff; /* the child goes on at that instruction */
       return [c.pid];
     case 3: /* read */
       var res=later(q,function(done){K.read(q,a[0],a[1],a[2],done)});
       return res;
-    case 4:n=K.write(q,a[0],a[1],a[2]);return n; /* write */
+    case 4:return later(q,function(done){n=K.write(q,a[0],a[1],a[2],done);if(n!==undefined)done(n)}); /* write */
     case 5:s=str(q,a[0]);return s===null?-EFAULT:K.open(q,s,a[1]); /* open */
     case 6:return K.close(q,a[0]);
     case 7: /* wait */
