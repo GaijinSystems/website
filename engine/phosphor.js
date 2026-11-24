@@ -900,7 +900,7 @@ function typeLine(text,cls,cb,opt){
   opt=opt||{};
   return queue(function(){return new Promise(function(res0){
     var gen=GEN,burst=1,side=ASIDE,job=ASIDE&&ASIDE.job,res=res0,own=inner&&inner.proc; /* side: whose line this is, even when its turn comes later; own: the foreground pipeline's */
-    text=typeof text==='function'?text():text; /* a function = text worked out when its turn comes (ping) */
+    text=typeof text==='function'?text():text;if(ARGV0&&typeof text==='string')text=argv0(text); /* a function = text worked out when its turn comes (ping) */
     if(cls==='err')STATUS=1;
     var to=opt.glass?null:cls!=='err'?SINK:ERRSINK!==GLASS?ERRSINK:null; /* a pipe or a file; errors still go to the glass, unless 2>file or 2>&1. glass: the terminal, whatever is SINK now */
     if(to){
@@ -2035,7 +2035,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
-  find:find,ranFrom:ranFrom,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
+  find:find,ranFrom:ranFrom,isProg:isProg,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
   root:ROOT,fileDate:FD,systemDate:SD,
   ctime:ctime,dateLine:dateLine,short:short,now:now,p2:p2,tz:tz,row:row,manPage:manPage,fill:PROFILE.fill,
   clear:function(){queue(function(){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent=''})},
@@ -2830,6 +2830,25 @@ function ranFrom(w){ /* the file a command word runs: the path typed, or the fir
   for(var i=0;i<D.length;i++){var n=find((D[i]||'.')+'/'+w);if(n&&n.type==='f')return n}
   return null;
 }
+function isProg(n,p){ /* is n the program file at p, or a copy of it (the same program, the same size): 4.3BSD's two greps and two mails */
+  var b=find(p,true);
+  return !!n&&!!b&&(n===b||!!n.bin&&!!b.bin&&progOf(n)===progOf(b)&&fsize(n)===fsize(b));
+}
+function pathProg(c){ /* the program file a command word with no / reaches: the first file of that name in a directory of PATH that may be run (execvp) */
+  var D=String(has(ENV,'PATH')?ENV.PATH:'').split(':');
+  for(var i=0;i<D.length;i++){var n=find((D[i]||'.')+'/'+c,true);if(n&&n.type==='f'&&(n.bin||/x/.test(modeOf(n)))&&runnable(n))return n}
+  return null;
+}
+function runnable(n){return !n.mode||(isRoot()?/[xst]/.test(n.mode.slice(1)):may(n,'x'))} /* may the program file be run: root needs an x bit somewhere */
+var ARGV0=null; /* a copy of a GNU program running under a name of its own: {me, full, short}, for the words it names itself by */
+function argv0(t){ /* Debian's programs name themselves by argv[0] (cp /bin/cat c; ./c nosuch): coreutils' error() by its last part, getopt's
+                      complaints and the usage lines by all of it; grep, sed, tar and find all of it in their errors, grep's usage lines by
+                      its last part (under trixie) */
+  var A=ARGV0,me=A.me.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),own=/^(grep|egrep|fgrep|sed|tar|find)$/.test(A.me),u=A.me==='grep'?A.short:A.full;
+  if(new RegExp('^'+me+": (invalid option|unrecognized option|option requires an argument|option '[^']*' (is ambiguous|requires an argument|doesn't allow an argument))").test(t))return A.full+t.slice(A.me.length);
+  t=t.replace(new RegExp('^Usage: '+me+'(?= )'),'Usage: '+u).replace(new RegExp("'"+me+" --(help|usage)'",'g'),"'"+u+" --$1'");
+  return t.replace(new RegExp('^'+me+': '),(own?A.full:A.short)+': ');
+}
 var SIGLIVE=false; /* the status now is a death by a signal (128+n), not an exit status: 4.3BSD's csh shows an exit status as a signed char (p_reason = w_retcode), a death by a signal as 0200+n */
 function runOne(s,words,src){
   SIGLIVE=false;
@@ -2858,7 +2877,7 @@ function runOne(s,words,src){
     for(var pi=0;pi<PD.length;pi++){
       var pn=find((PD[pi]||'.')+'/'+c,true);
       if(!pn||pn.type!=='f')continue;
-      if(pn.bin&&has(CMDS,progOf(pn))){f=CMDS[progOf(pn)];name=progOf(pn);break}
+      if(pn.bin&&has(CMDS,progOf(pn))&&runnable(pn)){f=CMDS[progOf(pn)];name=progOf(pn);break}
       if(isScript(pn)){c=(PD[pi]||'.')+'/'+c;f=null;break} /* a script: run below, as if typed with its directory */
       if(pn.bin||/x/.test(modeOf(pn))){typeLine(word+': cannot execute','err');return}
     }
@@ -2872,6 +2891,12 @@ function runOne(s,words,src){
     program's own directory, such as Debian's which, whose work the program here does */
     var PX=(has(ENV,'PATH')?ENV.PATH:'').split(':');
     for(var px=0;px<PX.length;px++){var xn=find((PX[px]||'.')+'/'+c,true);if(!xn||xn.type!=='f')continue;if(xn.bin){if(xn.prog&&xn.prog!==c&&has(CMDS,xn.prog)){f=CMDS[xn.prog];name=xn.prog}break}if(isScript(xn)){if(f&&has(PATHS,c)&&find(PATHS[c])===find(PX[px]||'.')&&(xn.owner||'root')==='root')break;c=(PX[px]||'.')+'/'+c;f=null;break}}
+  }
+  if(!nofn&&c.indexOf('/')<0&&!builtinNow(c)&&!(f&&(f.builtin||!has(PATHS,c)))){ /* any shell: the word runs the program file PATH reaches first: a copy
+    of a program (cp /bin/date ~/bin/when) as the program it was copied from; where two directories hold different programs of one name (4.3BSD's
+    /bin/e, ed, and /usr/ucb/e, ex), the one of the directory that comes first */
+    var rp=pathProg(c),rg=rp&&rp.bin?progOf(rp):null;
+    if(rg&&has(CMDS,rg)&&(!f||rp.prog&&rg!==name)){f=CMDS[rg];name=rg}
   }
   if(PROGS&&f&&c.indexOf('/')<0&&name===c&&PROGS.has(c)&&!builtinNow(c)){ /* a program: its file may have gone (rm), or the disk under it (a new file system) */
     var there=progThere(c);
@@ -2887,21 +2912,25 @@ function runOne(s,words,src){
   }
   if(!f&&c.indexOf('/')>=0){ /* /bin/ls runs ls; any other path is not a program */
     var n=find(c);
-    if(n&&n.bin&&has(CMDS,progOf(n))){f=CMDS[progOf(n)];name=progOf(n)}
+    if(n&&n.bin&&has(CMDS,progOf(n))&&runnable(n)){f=CMDS[progOf(n)];name=progOf(n)}
     else if(n&&isScript(n)&&may(n,'r')&&PH.scriptFile&&PH.scriptFile(n,words))return; /* a script the machine runs itself (Debian's /etc/init.d): PH.scriptFile(node, words) says whether it did */
     else if(n&&isScript(n)&&!may(n,'r')){noRead(word,textOf(n));return} /* x but not r: the kernel runs it, and the shell that is to read it cannot */
     else if(n&&isScript(n)&&!V7M&&hashBang(textOf(n),word,words))return; /* #!/usr/bin/perl and the like: the kernel runs the program it names, with the script's name */
     else if(n&&isScript(n)){var T=textOf(n),back=keep();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();var ssh=scriptSh(T)||(B43&&CSH?((T[0]||'').charAt(0)==='#'?'csh':'sh'):null);if(B43&&(ssh||(CSH?'csh':'sh'))==='csh')cshKid(function(){runScript(T,words.slice())});else runAs(ssh,function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell; with no #!, csh runs a script with sh unless its first character is a # (sh.exec.c
        texec ENOEXEC, OTHERSH). A process of its own: its variables and directory go with it */
-    else if(n){typeLine(B43&&CSH&&(n.type==='d'||n.type==='f'&&!/x/.test(modeOf(n)))?word+': Permission denied.':word+': cannot execute','err');return} /* 4.3BSD's csh: execv's EACCES, as its perror words it */
+    else if(n){typeLine(B43&&CSH&&(n.type==='d'||n.type==='f'&&!runnable(n))?word+': Permission denied.':word+': cannot execute','err');return} /* 4.3BSD's csh: execv's EACCES, as its perror words it */
   }
-  if(f&&PH.versionOf&&PH.versionOf(name,args))return; /* a machine whose programs answer --version (Debian's): it has said what each prints */
-  if(f&&!NOH[name]&&args.indexOf(PROFILE.bash?'--help':'-h')>=0&&has(MAN,name)){typeLine((PROFILE.bash?'Usage: ':'usage: ')+MAN[name].syn);return} /* GNU's tools take -h for other things */
-  if(f){
-    CURRENT=name;
-    try{f(args,s,words,typed)}catch(e){console.error(e);typeLine(name+': core dumped','err')} /* typed: as for the fallback, for a machine that takes the terminal's own commands as its lines (CMS) */
-  }
-  else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+word+': not found':PROFILE.bash&&SCRLN&&SCRIPTS?bashAt()+word+': command not found':(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1 */
+  var cn=f&&PROFILE.bash&&(word.indexOf('/')>=0?find(word):pathProg(word)),cb=word.replace(/^.*\//,''); /* a copy of a program, run by a name of its own */
+  if(cn&&cn.prog&&cn.prog===name&&cb!==name)ARGV0={me:name,full:word,short:cb};
+  try{
+    if(f&&PH.versionOf&&PH.versionOf(name,args))return; /* a machine whose programs answer --version (Debian's): it has said what each prints */
+    if(f&&!NOH[name]&&args.indexOf(PROFILE.bash?'--help':'-h')>=0&&has(MAN,name)){typeLine((PROFILE.bash?'Usage: ':'usage: ')+MAN[name].syn);return} /* GNU's tools take -h for other things */
+    if(f){
+      CURRENT=name;
+      try{f(args,s,words,typed)}catch(e){console.error(e);typeLine(name+': core dumped','err')} /* typed: as for the fallback, for a machine that takes the terminal's own commands as its lines (CMS) */
+    }
+    else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+word+': not found':PROFILE.bash&&SCRLN&&SCRIPTS?bashAt()+word+': command not found':(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1 */
+  }finally{if(ARGV0)queue(function(){ARGV0=null},true)}
 }
 /* ---------- the shell: words, quotes, $variables, wildcards, pipes, redirection, && and || ---------- */
 var ARGS=PROFILE.bash?['-bash']:[]; /* $0 $1 ... of the script that is running. Debian's login starts bash as -bash */

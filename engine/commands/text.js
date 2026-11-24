@@ -154,21 +154,35 @@ function bytesFor(n,to){ /* what a copy of n writes: its lines; a program, which
   var L=P.text(n),t=P.find(to,true);
   return !L.length&&t&&t.disk&&P.fsize(n)?['\u0000']:L;
 }
+function modeText(m){ /* permission bits as ls shows them: 04755 is -rwsr-xr-x */
+  var r='rwxrwxrwx',o='-';
+  for(var i=0;i<9;i++)o+=m&(256>>i)?r.charAt(i):'-';
+  o=o.split('');
+  if(m&2048)o[3]=o[3]==='x'?'s':'S';if(m&1024)o[6]=o[6]==='x'?'s':'S';if(m&512)o[9]=o[9]==='x'?'t':'T';
+  return o.join('');
+}
+function copied(n,t,made){ /* what a copy t of n has besides the bytes cp wrote: a program is the program (its size, and it runs as the one it
+  was copied from, under its new name); a file cp made has n's mode less the umask, as creat(2) or open(2) with n's mode makes it (V7's and
+  4.3BSD's cp.c: creat(target, mode); GNU's cp without -p drops the set-user and set-group bits as well), and one already there keeps its own */
+  if(!t||t.dev||t===n)return;
+  if(typeof n.raw==='string'){t.raw=n.raw;t.size=n.raw.length}
+  if(n.bin){t.bin=n.bin;t.prog=n.prog||n.name;t.size=P.fsize(n);if(n.store)t.store=n.store} /* store: where a program made on the machine keeps its bytes */
+  else if(t.bin){delete t.bin;delete t.prog;delete t.store}
+  if(made&&t.mode&&t.mode.length===10)t.mode=modeText(parseInt(P.octMode(n),8)&~P.umask()&(P.profile.bash?511:4095));
+}
 function copyFile(src,n,to,tn,o){ /* o: verb (cp -v) and keep (cp -p) */
   if(n.prot||!P.may(n,'r')){P.typeLine("cp: cannot open '"+src+"' for reading: Permission denied",'err');return false}
   if(P.immutable(to,true)){P.notPermitted('cp',tn);return false} /* Debian's immutable attribute */
   var ex=P.find(to,true,false,true);
-  if(o.force&&ex&&P.unwritable(ex)&&P.canWrite(to))P.unlink(to); /* cp -f: one it cannot open is removed, and made again */
+  if(o.force&&ex&&P.unwritable(ex)&&P.canWrite(to)){P.unlink(to);ex=null} /* cp -f: one it cannot open is removed, and made again */
+  var made=!P.find(to,true);
   if(!P.writeFile(to,bytesFor(n,to),false)){
     var up=P.find(P.dirOf(to));
     P.typeLine("cp: cannot create regular file '"+tn+"': "+(/\/$/.test(tn)?'Not a directory':!up?why(P.dirOf(to)):'Permission denied'),'err');return false;
   }
   var t=P.find(to);
-  if(t&&!t.dev&&t!==n){ /* the copy has the same bytes: a file of bytes keeps them, and a program is the program, which runs under its new name */
-    if(typeof n.raw==='string'){t.raw=n.raw;t.size=n.raw.length}
-    if(n.bin&&!t.bin){t.bin=n.bin;t.prog=n.prog||n.name;if(n.size)t.size=n.size;if(!o.keep&&n.mode&&t.mode&&t.mode.length===10)t.mode=t.mode.split('').map(function(ch,i){return i&&i%3===0&&n.mode.charAt(i)==='x'&&t.mode.charAt(i-2)==='r'?'x':ch}).join('')} /* its x bits too, where the new file's r bits (the umask) let them */
-  }
-  if(o.keep&&t&&!t.dev){t.date=n.date;if(n.mode)t.mode=n.mode;if(P.st.user==='root')t.owner=n.owner}
+  copied(n,t,made&&!o.keep);
+  if(o.keep&&t&&!t.dev){t.date=n.date;if(n.mode)t.mode=n.mode;if(P.st.user==='root')t.owner=n.owner;else if((n.owner||'root')!==P.st.user)t.mode=modeText(parseInt(P.octMode(n),8)&511)} /* -p: one it cannot give n's owner loses the set-id bits (copy.c) */
   return true;
 }
 function copyDir(src,n,to,tn,o){ /* cp -r: the folder, then what is in it, in the order the folder lists them; a link is copied as a link */
@@ -227,7 +241,9 @@ cmd('cp','copy a file','cp file1 file2','copies file1 to file2, or into file2 if
   if(P.profile.v7&&P.find(to,true)===n){P.typeLine('cp: cannot copy file to itself.','err');return} /* V7's cp.c: the same device and i-number */
   if(P.profile.bsd43&&P.find(to,true)===n){P.typeLine('cp: '+a[0]+' and '+named(to,a)+' are identical (not copied).','err');P.status(1);return} /* 4.3BSD's cp.c: the same device and i-number */
   if(P.immutable(to,true)){P.notPermitted('cp',named(to,a));return} /* Debian's immutable attribute */
-  if(!P.writeFile(to,bytesFor(n,to),false))P.oopsW('cp',a[1],'cp: cannot create '+a[1]);
+  var made=!P.find(to,true);
+  if(!P.writeFile(to,bytesFor(n,to),false)){P.oopsW('cp',a[1],'cp: cannot create '+a[1]);return}
+  copied(n,P.find(to),made);
 });
 cmd('mv','move or rename a file','mv file1 file2','renames file1 to file2, or moves it into file2 if that is a folder.',function(a){
   if(P.profile.bash){gnuMv(a);return}
@@ -659,7 +675,7 @@ function v7grep(w,w0){ /* V7's grep.c: one flag a word (its second character), -
                      /usr/ucb/grep, which a path finds first, says the same, but reads its flags as below. Which of the two runs is the file the
                      word names (real 4.3BSD under simh: grep -A2 5 n said grep: unknown flag twice and went on; /bin/grep, ./grep in /bin, or grep
                      with /bin first in path said it once, status 2; so did a copy of /bin/grep, which cp leaves the same size) */
-  var i=0,fl={},re,bsd=P.profile.bsd43,g=bsd&&P.ranFrom(w0||'grep'),bg=P.find('/bin/grep',true),ucb=bsd&&!(g&&bg&&(g===bg||g.bin&&(g.prog||g.name)==='grep'&&g.size===bg.size));
+  var i=0,fl={},re,bsd=P.profile.bsd43,ucb=bsd&&!P.isProg(P.ranFrom(w0||'grep'),'/bin/grep');
   function st(n){P.queue(function(){P.status(n)})}
   for(;i<w.length&&w[i].charAt(0)==='-';i++){
     if(ucb){ /* ucb/grep.c, which the path finds first: every letter of the word in turn; one it does not know (-h among them) is said and
