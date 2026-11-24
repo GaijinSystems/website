@@ -39,7 +39,7 @@ P.command({names:['ps'],path:'/bin',
     'x    also list processes with no terminal at all.']),bugs:[
     'it shows what other people are doing.']}},
   run:function(a){
-    var fl=a.join('').replace(/-/g,''),T=table(),R=[],me=String(P.pidNow()||P.newPid()),tty=P.profile.csh?'02':'0';
+    var fl=a.join('').replace(/-/g,''),T=table(),R=[],me=String(P.pidNow()||P.newPid()),tty=P.profile.tty.replace(/^tty/,''); /* the terminal as TT shows it, its name less tty: 4.3BSD's 02, V7's 0 */
     var B=P.profile.bsd43,up=null;
     T.forEach(function(r){
       if(!(r.show==='-'||fl.indexOf(r.show)>=0))return;
@@ -56,7 +56,7 @@ P.command({names:['ps'],path:'/bin',
     function tt(p,i){return p[1].slice(0,2).padEnd(2)+' '+(i===R.length-1?'R':p[4]?'T':p[1]==='?'?'I':'S').padEnd(4)} /* Berkeley's TT and STAT: this ps runs, the rest sleep (or are stopped), idle when they have no terminal */
     if(P.profile.csh&&/u/.test(fl)){ /* the long form, and everyone's name on it */
       P.say(['USER       PID %CPU %MEM   SZ  RSS TT STAT  TIME COMMAND'].concat(R.map(function(p,i){
-        var mine=p[1]==='02',k=parseInt(p[0],10)||1;
+        var mine=p[1]===tty,k=parseInt(p[0],10)||1;
         return (mine?P.st.user:'root').padEnd(8)+p[0].padStart(5)+'  0.0'+((k*7%19)/10).toFixed(1).padStart(5)+String(40+k*3%140).padStart(5)+String(20+k*5%110).padStart(5)+' '+tt(p,i)+p[2].padStart(6)+' '+p[3];
       })));
       return;

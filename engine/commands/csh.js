@@ -53,12 +53,12 @@ P.command({names:['finger'],path:'/usr/ucb',enabled:on,
   }});
 function idle(){var m=Math.max(0,Math.floor((P.now()-P.consoleOn)/6e4));return m>=60?Math.floor(m/60)+':'+P.p2(m%60):m?String(m):''} /* the owner at the console since consoleOn, not touching it */
 function bsdFinger(a){ /* 4.3BSD's finger.c, the long form (personprint): each name a login name or a word of someone's real name (the gecos
-                         field, & standing for the login name capitalised); logged in (utmp: the operator on the console, you on tty02) is On since,
+                         field, & standing for the login name capitalised); logged in (utmp: the operator on the console, you on its tty, 4.3BSD's tty02) is On since,
                          with (messages off) when the terminal's group may not write to it; else lastlog's last login, or Never logged in. Then the
                          ~/.plan, or No Plan. Tabs as the terminal shows them */
   var S=P.st,PW=P.colonRows('/etc/passwd'),O=[];
   function real(r){var g=(r[4]||'').split(',')[0];return g.replace(/&/g,r[0].charAt(0).toUpperCase()+r[0].slice(1))}
-  function on(name){return name===S.user?{tty:'tty02',at:S.login,idle:0,dev:'/dev/tty02'}:name===S.owner?{tty:'console',at:P.fileDate,idle:62,dev:'/dev/console'}:null}
+  function on(name){return name===S.user?{tty:P.profile.tty,at:S.login,idle:0,dev:'/dev/'+P.profile.tty}:name===S.owner?{tty:'console',at:P.fileDate,idle:62,dev:'/dev/console'}:null}
   function idle(m){ /* ltimeprint */
     if(m<1)return '';
     var h=Math.floor(m/60),mm=m%60;
@@ -95,7 +95,7 @@ P.command({names:['w'],path:'/usr/ucb',enabled:on,
       var now=P.now(),T=P.bsdTime;
       P.say([P.bsdUp(now,now-P.systemDate>864e5?P.systemDate:new Date(now-(3*864e5+4*36e5+12*6e4)),['0.08','0.03','0.01']),'User     tty       login@  idle   JCPU   PCPU  what',
         S.owner.slice(0,8).padEnd(8)+' '+'console '+P.bsdAt(P.fileDate,now)+T(62,' ')+T(12,' ')+T(3,' ')+' -csh',
-        S.user.slice(0,8).padEnd(8)+' '+'tty02   '+P.bsdAt(S.login,now)+T(0,' ')+T(1,' ')+T(1,' ')+' w']);
+        S.user.slice(0,8).padEnd(8)+' '+P.profile.tty.padEnd(8)+P.bsdAt(S.login,now)+T(0,' ')+T(1,' ')+T(1,' ')+' w']);
       return;
     }
     P.say([P.bootAt?P.bsdUp(P.now(),P.bootAt,['0.08','0.03','0.01']):'  '+P.short(P.now()).slice(7)+'  up '+Math.floor(up/1440)+' days, '+Math.floor(up%1440/60)+':'+P.p2(up%60)+',  2 users,  load average: 0.08, 0.03, 0.01',
@@ -509,7 +509,7 @@ P.command({names:['last'],path:'/usr/ucb',noHelpFlag:true,enabled:perror,
   var S=P.st;
   function when(d){return P.ctime(d).slice(0,16)}
   if(P.profile.bsd43){ /* 4.3BSD's last.c: only the users and terminals named (a name of two letters or less that is no user's is ttyNN), -n the newest n */
-    var R=[[S.user,'tty02',S.login],[S.owner.slice(0,8),'console',P.fileDate]],max=Infinity,W=[];
+    var R=[[S.user,P.profile.tty,S.login],[S.owner.slice(0,8),'console',P.fileDate]],max=Infinity,W=[];
     a.forEach(function(x){if(/^-\d/.test(x))max=parseInt(x.slice(1),10);else W.push(x.length>2||P.passwd(x)?x:'tty'+x)});
     if(W.length)R=R.filter(function(r){return W.indexOf(r[0])>=0||W.indexOf(r[1])>=0});
     P.say(R.slice(0,max).map(function(r){return r[0].padEnd(10)+r[1].padEnd(26)+when(r[2])+'   still logged in'}).concat(['','wtmp begins '+when(P.systemDate)+' ']));
