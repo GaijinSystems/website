@@ -10,6 +10,7 @@ function cmd(name,what,syn,desc,run,noH){ /* desc: a line, a list of lines, or f
   P.command({names:[name],path:'/bin',noHelpFlag:typeof noH==='function'?noH:!!noH,man:man,run:run}); /* noH(profile): where -h is the program's own */
 }
 function nameOf(p){return P.nameOf(p)}
+function rawAs(L,R){if(L&&L.raw)R.raw=true;return R} /* lines made from lines of bytes (printf '\001\002' | head) are bytes too: they go on down a pipe as they are */
 function operands(a){return a.filter(function(x){return x.charAt(0)!=='-'})}
 function flags(a){return a.filter(function(x){return x.charAt(0)==='-'}).join('')}
 
@@ -828,7 +829,7 @@ cmd('sort','sort lines','sort [ -nru ] [ file ... ]','sorts the lines. -r backwa
     var S=L.slice().sort(/n/.test(fl)?function(x,y){return (parseFloat(x)||0)-(parseFloat(y)||0)}:function(x,y){return x<y?-1:x>y?1:0});
     if(/r/.test(fl))S.reverse();
     if(/u/.test(fl))S=S.filter(function(l,i){return !i||l!==S[i-1]});
-    P.say(S);
+    P.say(rawAs(L,S));
   });
 });
 cmd('uniq','drop repeated lines','uniq [ -c ] [ file ]','prints one of each run of identical lines. -c counts them.',function(a){
@@ -837,7 +838,7 @@ cmd('uniq','drop repeated lines','uniq [ -c ] [ file ]','prints one of each run 
   P.input(operands(a),function(L){
     var R=[];
     L.forEach(function(l){var t=R[R.length-1];if(t&&t[1]===l)t[0]++;else R.push([1,l])});
-    P.say(R.map(function(r){return c?String(r[0]).padStart(4)+' '+r[1]:r[1]}));
+    P.say(rawAs(L,R.map(function(r){return c?String(r[0]).padStart(4)+' '+r[1]:r[1]})));
   });
 });
 function count(a,dflt){var m=flags(a).match(/\d+/);return m?+m[0]:dflt}
@@ -930,14 +931,14 @@ cmd('head','print the first lines','head [ -n ] [ file ... ]',function(pr){
 },function(a){
   var o=P.headArgs(a),many=o.F.length>1&&!o.q||o.v,first=true;
   if(o.err&&P.profile.bash){o.err.forEach(function(l){P.typeLine(l,'err')});P.status(1);return} /* GNU's: before it reads anything */
-  if(!o.F.length&&!o.err){if(o.v)P.say(['==> standard input <==']);P.input([],function(L){P.say(headOf(L,o.n,o.c,o.z))})}
+  if(!o.F.length&&!o.err){if(o.v)P.say(['==> standard input <==']);P.input([],function(L){P.say(rawAs(L,headOf(L,o.n,o.c,o.z)))})}
   o.F.forEach(function(x){P.queue(function(){ /* one after the other: standard input from the keyboard is read in its turn */
     var std=x.f==='-'&&P.profile.bash,n=!std&&P.unread(P.find(x.f));
     if(!std&&(!n||n.type==='d'||n.prot)){P.input([x.f],function(){});return} /* it says so */
     if(many)P.say((first?[]:['']).concat(['==> '+(std?'standard input':x.f)+' <==']));first=false; /* write_header: before it reads */
     if(!std&&P.zeroDev(n)){ /* /dev/zero: -c N is N NULs, as -z -n N is (each NUL ends a line); lines that end at a newline never do, nor does all but the last N */
       P.zeroFlow(o.c!==null?(o.c<0?Infinity:o.c):o.z&&x.n>=0||x.n===0?x.n:Infinity);return}
-    P.input(std?[]:[x.f],function(L){P.say(headOf(L,x.n,o.c,o.z))});
+    P.input(std?[]:[x.f],function(L){P.say(rawAs(L,headOf(L,x.n,o.c,o.z)))});
   })});
   if(o.err){o.err.forEach(function(l){P.typeLine(l,'err')});P.status(1)}
 });
@@ -946,7 +947,7 @@ cmd('tail','print the last lines','tail [ -n ] [ file ... ]',function(pr){
     '-NUM   print the last NUM lines instead of the last 10.']:['prints the last n lines, normally 10.']];
 },function(a,raw,words){
   if(P.profile.bash){gnuTail(words.slice(1));return}
-  var n=count(a,10);P.input(operands(a),function(L){var R=n?L.slice(-n):[];R.open=!!L.open&&R.length>0;P.say(R)});
+  var n=count(a,10);P.input(operands(a),function(L){var R=n?L.slice(-n):[];R.open=!!L.open&&R.length>0;P.say(rawAs(L,R))});
 });
 function gnuTail(w){ /* GNU tail: -n [+]NUM and -c [+]NUM (+NUM: from that line or byte on), -NUM first; each file in turn, with a ==> name <== header when there are more than one (-q none, -v always) */
   var n=10,from=false,bytes=false,F=[],q=false,v=false,i,m;
@@ -973,8 +974,8 @@ function gnuTail(w){ /* GNU tail: -n [+]NUM and -c [+]NUM (+NUM: from that line 
     F.push(x);
   }
   function cut(L){
-    if(!bytes){var R=from?L.slice(Math.max(0,n-1)):n?L.slice(-n):[];R.open=!!L.open&&R.length>0;return R}
-    var s=P.joined(L),t=from?s.slice(Math.max(0,n-1)):n?s.slice(-n):'',T=t.split('\n');if(T[T.length-1]==='')T.pop();else T.open=true;return T;
+    if(!bytes){var R=from?L.slice(Math.max(0,n-1)):n?L.slice(-n):[];R.open=!!L.open&&R.length>0;return rawAs(L,R)}
+    var s=P.joined(L),t=from?s.slice(Math.max(0,n-1)):n?s.slice(-n):'',T=t.split('\n');if(T[T.length-1]==='')T.pop();else T.open=true;return rawAs(L,T);
   }
   if(!F.length){P.input([],function(L){P.say(cut(L))});return}
   var head=(F.length>1||v)&&!q,first=true;
@@ -1023,7 +1024,7 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
     }
     var R=out?out.split('\n'):[];
     if(R.length&&R[R.length-1]==='')R.pop();else R.open=R.length>0;
-    P.say(R);
+    P.say(rawAs(L,R));
   });
 });
 cmd('tee','copy input to a file as well','tee [ -a ] file ...','prints what it reads and writes it to each file. -a adds to the end.',function(a){
@@ -1255,9 +1256,9 @@ function shRun(a,raw){
      after -c too (sh -c -x 'cmd': the string is the first word that is not an option) */
   if(/x/.test(fl))P.xtrace(true);
   if(/c/.test(fl))a=['-c'].concat(a);
-  var c=/c/.test(fl)&&/^\s*\S+\s+(?:-[xvenu]*c[xvenu]*\s+|-[xvenu]+\s+)*?(?:-[xvenu]*c[xvenu]*|'-c')\s+(.*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
-  if(c&&P.profile.bash&&a.length>1){var me=P.nameOf((raw||'sh').trim().split(/\s+/)[0]);P.runScript(a[1].split('\n'),[a.length>2?a[2]:me].concat(a.slice(3)));return} /* bash -c 'string' [name [arg ...]]: name is $0 (else the shell's own), the rest $1 on */
-  if(c){P.runScript([P.unquote(c[1])]);return}
+  var c=/c/.test(fl)&&/^\s*\S+\s+(?:-[xvenu]*c[xvenu]*\s+|-[xvenu]+\s+)*?(?:-[xvenu]*c[xvenu]*|'-c')\s+([\s\S]*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
+  if(c&&P.profile.bash&&a.length>1){var me=(raw||'sh').trim().split(/\s+/)[0].replace(/^(['"])(.*)\1$/,'$2');P.runScript(a[1].split('\n'),[a.length>2?a[2]:me].concat(a.slice(3)));return} /* bash -c 'string' [name [arg ...]]: name is $0 (else the shell's own argv[0], as it was run: /bin/sh -c: /bin/sh), the rest $1 on */
+  if(c){P.runScript(P.unquote(c[1]).split('\n'));return}
   var n=P.unread(P.find(a[0]));
   function fail(m,st){P.typeLine(m,'err');P.queue(function(){P.status(st)})}
   if(P.profile.bash&&(!n||n.type==='d')&&!(n&&n.prot)){ /* none: dash's sh: 0: cannot open f: No such file, exit 2; bash's bash: f: No such file or directory, 127.
@@ -1286,8 +1287,9 @@ P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run
   var line=words.slice(1).join(' ');
   if(!/\S/.test(line)){P.status(0);return}
   var d=P.bourne.dash()&&P.inEval;if(d)P.inEval(1);
-  if(/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(/.test(line)) /* a compound command or a $( ): read as the shell reads a line */
-    P.runScript(line.split('\n'),undefined,{name:P.inScript()?P.args()[0]:P.bourne.dash()?'sh':'bash'});
+  if(/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(|\n/.test(line)){ /* a compound command, a $( ) or lines: read as the shell reads a script.
+      Its lines: dash's from 1 ("dash: 2: eval:"); bash's on from the line the eval command ends on (bash -c 'eval "true<newline>nosuch"': line 3) */
+    var at=P.scriptAt();P.runScript(line.split('\n'),undefined,{name:at?at.name:P.bourne.dash()?'sh':'bash',base:at&&!P.bourne.dash()?at.ln-1:0});}
   else P.exec(line,true);
   if(d)P.queue(function(){P.inEval(-1)},true);
 }});
@@ -1436,7 +1438,7 @@ builtin(['.'],function(a,raw,words){ /* . file: its commands, read and run by th
   if(!n){if(bash)no(P.bashAt()+f+': No such file or directory');else shErr(f+': not found');return}
   if(n.type==='d'){if(bash)no(P.bashAt()+me+': '+f+': is a directory');else shErr(f+': not found');return}
   if(n.prot){if(dash())no(P.bashAt()+me+': cannot open '+f+': Permission denied',2);else if(bash)no(P.bashAt()+f+': Permission denied');else shErr(f+': not found');return} /* dash: sh: 1: .: cannot open f: Permission denied */
-  P.runScript(P.text(n),bash&&words.length>2?words.slice(2):undefined,{name:f});
+  P.runScript(P.text(n),bash&&words.length>2?words.slice(2):undefined,{name:f,src:true});
 });
 builtin(['shift'],function(a){
   if(cshNow()){ /* csh's doshift: shift [variable], argv when none */

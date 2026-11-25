@@ -134,8 +134,15 @@ P.command({names:['echo'],core:true,path:'/bin',noHelpFlag:true, /* echo -h prin
       t=words.slice(i).join(' ');
       if(e)esc='bash';
     }
-    if(esc){var r=echoEscapes(t,esc==='bash',esc==='sysv'),L=r.t.split('\n');L.open=n||r.cut;P.say(L);return}
+    if(esc){var r=echoEscapes(t,esc==='bash',esc==='sysv');bytes(r.t,n||r.cut);return}
+    if(/[\u0001-\u0005]/.test(t)){bytes(t,n);return}
     P.typeLine(t,null,null,n?{open:true}:null);
+    function bytes(s,open){ /* \001 to \005 are bytes it writes (echo -e '\x01', or a word that holds them), not the glass's marks: down a pipe or into a file
+                               as they are; a terminal shows nothing for them */
+      var b=/[\u0001-\u0005]/.test(s),to=P.piped();
+      if(b&&!to)s=s.replace(/[\u0001-\u0005]/g,'');
+      var L=s.split('\n');L.open=open;if(b&&to)L.raw=true;P.say(L);
+    }
   }});
 
 P.command({names:['clear'],core:true,help:'clear the screen',
