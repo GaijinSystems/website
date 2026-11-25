@@ -1271,7 +1271,8 @@ function shRun(a,raw){
     else fail('bash: '+a[0]+': Permission denied',126);
     return;
   }
-  if(!n||n.type==='d'||n.prot){P.typeLine((P.profile.v7?a[0]+': ':'')+a[0]+': cannot open','err');return} /* V7's sh: failed() puts the script's name ($0, prp()) before the message */
+  if(P.profile.irix&&n&&n.type==='d'&&!n.prot){P.status(0);return} /* IRIX's sh reads nothing from a folder, and exits 0 */
+  if(!n||n.type==='d'||n.prot){P.typeLine((P.profile.v7||P.profile.irix?a[0]+': ':'')+a[0]+': cannot open','err');if(P.profile.irix)P.status(1);return} /* V7's sh: failed() puts the script's name ($0, prp()) before the message; IRIX's sh does the same, and exits 1 */
   if(P.scriptFile&&P.scriptFile(n,a.slice()))return; /* sh script args: a script the machine runs itself */
   P.runScript(P.text(n),a.slice());
 }
