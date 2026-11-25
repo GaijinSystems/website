@@ -657,12 +657,12 @@ function sleep(ms){var own=owner()||null;if(ms>0&&pipeWait())return Promise.reso
 })}
 var TTY={}; /* thrown by what wants the terminal (a read, the full screen) in a background job: the job stops there */
 function queue(fn,always){
-  var g=GEN,side=ASIDE,pr=inner&&inner.proc||null,ks=inner&&inner.ks||null,oops=function(e){console.error(e)},step=function(){
+  var g=GEN,side=ASIDE,pr=inner&&inner.proc||null,ks=inner&&inner.ks||null,pc=inner&&inner.pc||null,oops=function(e){console.error(e)},step=function(){ /* pc: the pipeline stage it is part of (pipeNext) */
     var job=side&&side.job||pr&&pr.job||null,sd=side||job&&job.side||null; /* pr: the foreground pipeline it is part of, which a ^Z makes a job (fgProc) */
     if(job?job.dead&&always!==2:g!==GEN&&!always||side&&side.stopped&&!always)return; /* a job goes on after ^C, until it is killed; then none of its steps run but a redirection's write */
     if(ks&&!always&&ksDead(ks))return; /* ks: the command of the line it belongs to, which a ^C may have ended alone (ksOpen) */
     if(job&&job.state==='Stopped')return stopWait(job).then(step); /* kill -STOP: its next step waits for fg, bg or kill -CONT */
-    var sc={p:null,proc:pr,race:null,ks:ks};
+    var sc={p:null,proc:pr,race:null,ks:ks,pc:pc};
     function once(){ /* a job's step runs with the job's own directory, variables, output and status; once it stops for the terminal, again when it is resumed */
       var saved=inner,was=ASIDE,fg=null,ret;
       inner=sc;ASIDE=sd;
@@ -2034,7 +2034,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},cshKid:cshKid,cshKids:function(){return CSHKID},capture:function(cmd,input,then){capture(cmd,then,input)}, /* in a step: cmd run as a child, reading input (lines, or nothing), then(the lines it printed) */
   limit:function(ms,cmd,then){limit(ms,cmd,then)}, /* in a step: cmd run as a process of its own, stopped if it is still going after ms (coreutils' timeout): then(timedOut) */symlink:symlink,
   ownEnv:function(on){var was=OWNENV;OWNENV=on;return was},envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
-  piped:function(){return !!SINK},traps:function(){return TRAPS},trapRun:trapRun,trapExit:trapExit,
+  piped:function(){return !!SINK},pipeNext:pipeNext,pipeHold:pipeHold,pipeHeld:pipeHeld,pipeGroup:pipeGroup,pipeGone:function(){return !!(SINK&&SINK.broke)},traps:function(){return TRAPS},trapRun:trapRun,trapExit:trapExit,
   exitTrap:function(then){var x=PROFILE.bash&&TRAPS[0];if(!x)return false;delete TRAPS[0];queue(function(){trapRun(x)});queue(then);return true}, /* bash's and dash's EXIT trap, as the shell at the terminal ends: true if there was one, and then() after it */bre:bre,safeRe:safeRe,INT:INT,xtrace:function(on){if(on!==undefined)XT=!!on;return XT},
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,zeroDev:zeroDev,zeroFlow:zeroFlow,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,lines:splitLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
   prefixed:function(next){if(next){PFXNEXT=Object.create(null);next.forEach(function(k){PFXNEXT[k]=true})}return PFXNOW?Object.keys(PFXNOW):[]}, /* the names a NAME=value before this command set for it alone; next: those of the command it runs in its place */
@@ -4085,12 +4085,15 @@ function laterText(words){ /* a file whose text comes with a program that loads 
 function runPipeline(stages){
   var pipe=null,codes=[],fg=!SUB&&!SCRIPTS&&!ASIDE;
   if(fg)FGN=stages.map(function(){return true}); /* each stage that ends of itself is no longer there for a ^C to kill */
+  var ctx={stages:stages,codes:codes,fgn:fg?FGN:null,held:[],streamed:[]}; /* held: stages whose process runs on with the next (pipeHold); streamed: stages a pipe reader has run as the data came */
   stages.forEach(function(st){laterText([st.in].concat(st.words||[]))});
   stages.forEach(function(st,i){
-    var last=i===stages.length-1,sink=null,keepSink,keepIn,keepErr,errs=null,epipe=null,ok=true,own=false,prefix=null,back=null,loop=null,doc=null;
+    var last=i===stages.length-1,sink=null,keepSink,keepIn,keepErr,errs=null,epipe=null,ok=true,own=false,prefix=null,back=null,loop=null,doc=null,g0;
     if(st.hd!==undefined)queue(function(){hereText(HD[st.hd],function(L){doc=L},function(){doc=false})}); /* its here-document, worked out now */
     queue(function(){
-      keepSink=SINK;keepIn=STDIN;keepErr=ERRSINK;
+      keepSink=SINK;keepIn=STDIN;keepErr=ERRSINK;g0=GEN;
+      if(ctx.streamed[i]){if(last&&JOB&&JOB.pids&&JOB.pids.length===stages.length)JOB.pids=null;trapHook('DEBUG');if(xtOn())xtrace(st.words,0,keepErr);STATUS=0;return} /* cat > f: it has written what came down the pipe as it came, and has ended with it */
+      inner.pc={c:ctx,i:i};
       if(st.in!==null){
         var n=unread(find(st.in));
         if(DASH&&(!n||n.prot)){typeLine(bashAt()+'cannot open '+st.in+': '+(n?'Permission denied':'No such file'),'err');queue(function(){STATUS=2});pipe=[];ok=false;return} /* dash's redirection errors: status 2 */
@@ -4131,7 +4134,7 @@ function runPipeline(stages){
         else if(sink)SINK=sink;
       }
       if(sink&&st.out!==null&&!toGlass&&!st.closed)sink.file=norm(st.out); /* the file it goes to: a write past what the disk holds fails */
-      if(sink&&!last&&st.out===null&&!st.closed){sink.cap=PIPEMAX;sink.pipe=newPipe(pipeReader(stages,i+1,!keepSink));sink.fed=sink.fedc=0} /* what the next stage reads */
+      if(sink&&!last&&st.out===null&&!st.closed){sink.cap=PIPEMAX;sink.pipe=newPipe(pipeReader(stages,i+1,!keepSink,true));sink.fed=sink.fedc=0} /* what the next stage reads */
       if(st.e2o&&st.e2oFirst&&st.out!==null)ERRSINK=last?keepSink||GLASS:epipe=[]; /* 2>&1 >f: errors where the output was before >f */
       else if(st.e2o||st.both)ERRSINK=SINK||GLASS;else if(errs)ERRSINK=errs;
       if(pipe)STDIN=pipe;
@@ -4169,11 +4172,13 @@ function runPipeline(stages){
       if(own){SUB--;if(back)back();if(LOOP==='abort')LOOP=loop;else if((LOOP==='break'||LOOP==='continue')&&LOOP!==loop){LOOP=loop;LOOPN=0}} /* a $(( )) gone wrong in a pipeline's command, or a break or continue left over: its process only */
       if(sink&&sink.broke&&LOOP==='exit')LOOP=loop; /* SIGPIPE ended that process only */
       if(prefix)Object.keys(prefix).forEach(function(n){if(prefix[n]===undefined)delete ENV[n];else ENV[n]=prefix[n]});
-      codes[i]=STATUS;if(last)PIPEST=codes;if(fg)FGN[i]=false;
+      if(!ctx.held[i]){codes[i]=STATUS;if(fg)FGN[i]=false}if(last)PIPEST=codes; /* a held stage's process says itself when it has ended */
+      var lost=i&&ctx.held[i-1];if(lost&&!lost.claimed&&lost.lost){lost.claimed=true;lost.lost()} /* this command did not take the one before it: that runs alone, into a pipe no one reads */
       if(!ok)return;
       if(st.out!==null&&sink&&!st.glass)writeFile(st.out,sink,true);
       if(st.err!==null&&errs)writeFile(st.err,errs,true);
       if(sink&&sink.pipe&&sink.pipe.r.live){pipeDrain(sink);pipe=[]} /* head has shown what it reads as it came: it has nothing more to say */
+      else if(sink&&sink.pipe&&sink.pipe.r.file){if(GEN===g0){pipeDrain(sink);sink.pipe.r.flush(true)}sink.pipe.r.file.forEach(function(j){ctx.streamed[j]=true});pipe=[]} /* cat > f has written all of it, or (at ^C) what had passed */
       else pipe=epipe||(st.out!==null||st.glass||st.closed?[]:sink);
       SINK=keepSink;STDIN=keepIn;ERRSINK=keepErr;
     },2); /* 2: in a killed job too, so that what it wrote stays in the file */
@@ -5231,7 +5236,8 @@ function over(was){return was==='break'||was==='exit'||was==='stop'||was==='abor
 var PIPEMAX=65536,PIPEBUF=4096; /* PIPEMAX: the writes a pipe takes from a loop before the loop's process is ended (memory stays bounded).
    PIPEBUF: the bytes a pipe holds before the writer has to wait for its reader (V7's and 4.3BSD's pipe size), so a reader
    is taken to read once that much waits for it: a short loop is done before head has even started, as it usually is on the real systems */
-function pipeReader(stages,i,tty){ /* what the command at stages[i] does with the pipe into it: {done, take(text, part)}, or null when it reads all of it.
+function pipeReader(stages,i,tty,whole){ /* what the command at stages[i] does with the pipe into it: {done, take(text, part)}, or null when it reads all of it.
+                                  whole: what comes down the pipe is what the writer wrote, as it was (cat > f writes it straight to f; see fileReader)
                                   part: a piece of a line that has no newline yet (echo -n), which a line reader does not count as a line
                                   head -5 or read: they stop reading and exit, and the loop's next write gets SIGPIPE; cat, grep, tr
                                   and tee pass what they read on, and stop once their own pipe's reader has */
@@ -5260,13 +5266,91 @@ function pipeReader(stages,i,tty){ /* what the command at stages[i] does with th
   }
   else return null;
   if(w[0]!=='tee'&&w[0]!=='tr'&&ops.some(function(x){return x!=='-'}))return gone; /* cat f, grep x f: they read their files */
-  var down=i<stages.length-1&&st.out===null&&!st.closed&&!st.glass?pipeReader(stages,i+1,tty):null;
+  var plain=w[0]==='cat'&&w.length===1; /* cat alone passes on just what it reads */
+  if(plain&&whole&&st.out!==null)return fileReader(st,i);
+  var down=i<stages.length-1&&st.out===null&&!st.closed&&!st.glass?pipeReader(stages,i+1,tty,plain):null;
   if(!down)return null;
   var p=newPipe(down),buf='',r={done:false,take:function(l,part){ /* its write after its reader went: SIGPIPE */
       if(re){if(part){buf+=l;return}l=buf+l;buf='';if(!pass(l))return} /* grep looks at whole lines */
       if(!pipeWrite(p,l,part))r.done=true},
-    flush:function(){pipeTake(p);r.done=p.gone}};
+    flush:function(all){pipeTake(p,all);r.done=p.gone}};
+  if(down.file)r.file=[i].concat(down.file); /* cat | cat > f: both run as the data comes */
   return r;
+}
+function fileReader(st,i){ /* cat > f with nothing else redirected: what comes down the pipe goes into f each time cat reads, and f is there
+                              from the start, as the shell made it when it started cat (so a ^C leaves f with what had passed). file: the
+                              stages this has run */
+  if(st.err!==null||st.errClosed||st.e2o||st.both||st.mk.length||st.glass||st.closed||PH.mayCreate||IRX&&CSH&&!st.force&&has(CSHV,'noclobber'))return null;
+  if(!writeFile(st.out,[],true))return null; /* it cannot be made: the command says so when its turn comes */
+  if(!st.app)writeFile(st.out,[],false);
+  var f=norm(st.out),buf='',r={done:false,file:[i],
+    take:function(l,part){buf+=l+(part?'':'\n')},
+    flush:function(all){ /* cat's reads take what the pipe holds, PIPEBUF at a time; all: the writer has ended, and it reads the rest */
+      var n=all?buf.length:buf.length-buf.length%PIPEBUF;if(!n)return;
+      var L=buf.slice(0,n).split('\n');buf=buf.slice(n);
+      if(L[L.length-1]==='')L.pop();else L.open=true;
+      writeFile(f,L,true);
+    }};
+  return r;
+}
+/* Programs that run together, as the real ones do: a machine whose programs run under a scheduler of its own (a kernel) takes a
+   command and the one its output goes into, joined by a pipe of its own. pipeNext(): the command the current one's output goes
+   straight into, {words}, when nothing else of either is redirected (the second may write to a file); pipeHold(x): the current
+   command's process lives on and runs with the next one, which pipeHeld() hands x to. The handle's end(status) says when that
+   process has ended; its lost(), if set, is called when the next command did not take it (it then runs into a pipe no one reads) */
+function pipeHere(){var c=inner&&inner.pc;return c&&c.c.stages.length>1?c:null}
+function pipeNext(){
+  var c=pipeHere();if(!c||c.i>=c.c.stages.length-1)return null;
+  var a=c.c.stages[c.i],b=c.c.stages[c.i+1];
+  if(a.out!==null||a.glass||a.closed||a.err!==null||a.errClosed||a.e2o||a.both||a.mk.length)return null;
+  if(b.in!==null||b.here!==undefined||b.hd!==undefined||b.sub!==undefined||b.cond!==undefined||b.arith!==undefined||!b.words||!b.words.length||b.glass||b.closed||b.err!==null||b.errClosed||b.e2o||b.both||b.mk.length)return null;
+  return {words:b.words.slice()};
+}
+function pipeHold(x){
+  var c=pipeHere();if(!c)return null;
+  var C=c.c,i=c.i,h={x:x,claimed:false,over:false,lost:null,end:function(st){if(h.over)return;h.over=true;C.codes[i]=st;if(C.fgn&&FGN===C.fgn)FGN[i]=false}};
+  C.held[i]=h;return h;
+}
+function pipeHeld(){var c=pipeHere(),h=c&&c.i?c.c.held[c.i-1]:null;if(!h||h.claimed)return null;h.claimed=true;return h}
+/* The programs of such a pipeline, run together: each in turn for a slice while it can (not waiting on its pipe, a sleep or the
+   terminal), as the real system shares the processor between them. A program: {step() (one slice; it sets its state), state ('ready',
+   'sleep' until at, 'blocked' on pipe pb wanting 'r' or 'w', 'ask' at the terminal, 'done'), h (its pipeHold handle), catches() (it
+   catches or ignores SIGINT), interrupt(t) (it gets the SIGINT), kill() (^C ends it: exited follows)}. A pipe: {data, readers, writers},
+   which holds PIPEBUF bytes. exited(p, res) as each ends (res.code: its status); done(order, alone) once all have, in the order they
+   ended (alone: lost, its status is not the shell's) */
+function pipeGroup(done){
+  var g={progs:[],order:[],over:false,alone:false,pend:false};
+  function clock(){return typeof performance!=='undefined'&&performance.now?performance.now():Date.now()}
+  function can(p,t){
+    if(p.state==='ready')return true;
+    if(p.state==='sleep')return p.at<=t;
+    if(p.state==='blocked'){var b=p.pb;return p.want==='r'?b.data.length>0||!b.writers:b.data.length<PIPEBUF||!b.readers}
+    return false;
+  }
+  g.wait=function(p,ms){p.state='sleep';p.at=clock()+ms};
+  g.tick=function(){
+    g.pend=false;if(g.over)return;
+    var t=clock();
+    g.progs.forEach(function(p){if(!g.over&&can(p,t)){p.state='run';p.step()}});
+    if(g.over)return;
+    var soon=null;t=clock();
+    g.progs.forEach(function(p){var w=can(p,t)?t:p.state==='sleep'?p.at:null;if(w!==null&&(soon===null||w<soon))soon=w});
+    if(soon===null)return; /* each waits at the terminal, or on a pipe that no one will fill or empty */
+    g.pend=true;queue(function(){return sleep(Math.max(4,soon-t))});queue(g.tick);
+  };
+  g.kick=function(){if(!g.pend&&!g.over){g.pend=true;queue(g.tick)}};
+  g.exited=function(p,res){
+    if(p.state==='done')return;
+    p.state='done';p.res=res;g.order.push(p);
+    if(p.h)p.h.end(res.code);
+    if(g.progs.every(function(x){return x.state==='done'})){g.over=true;done(g.order,g.alone)}
+  };
+  g.intr=function(t){ /* ^C: SIGINT to each; those that catch or ignore it go on (true when one does) */
+    var live=g.progs.filter(function(p){return p.state!=='done'}),stay=live.filter(function(p){return p.catches()});
+    live.forEach(function(p){if(stay.indexOf(p)<0)p.kill();else p.interrupt(t)});
+    return stay.length>0;
+  };
+  return g;
 }
 function newPipe(r){return r&&{r:r,q:[],n:0,gone:false}}
 function pipeDrain(S){ /* the writer has ended: its reader reads the rest, what waits in the pipe and what it wrote since */
@@ -5279,9 +5363,9 @@ function pipeWrite(p,l,part){ /* false: the reader has gone, and the writer gets
   if(p.n>=PIPEBUF)pipeTake(p);
   return true;
 }
-function pipeTake(p){ /* the reader reads what waits in the pipe; cat, grep, tr or tee pass it straight on down theirs */
+function pipeTake(p,all){ /* the reader reads what waits in the pipe; cat, grep, tr or tee pass it straight on down theirs. all: the last of it */
   for(var k=0;k<p.q.length&&!p.r.done;k++)p.r.take(p.q[k][0],p.q[k][1]);
-  if(p.r.flush&&!p.r.done)p.r.flush();
+  if(p.r.flush&&!p.r.done)p.r.flush(all);
   p.q=[];p.n=0;p.gone=p.r.done;
 }
 function pipeBroke(S){S.broke=true;STATUS=128+SIG.PIPE;SIGLIVE=true;LOOP='exit';return true} /* the writer's process dies of SIGPIPE (bash: status 141) */
