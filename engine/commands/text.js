@@ -1141,7 +1141,7 @@ cmd('make','maintain program groups','make [ name ... ]','brings each name up to
   });
 });
 cmd('true','succeed','true','does nothing, successfully.',function(){P.status(0)});
-cmd('false','fail','false','does nothing, unsuccessfully.',function(){P.status(1)});
+cmd('false','fail','false','does nothing, unsuccessfully.',function(){P.status(P.profile.irix?255:1)}); /* IRIX 4.0.5's /bin/false is System V's false.sh: exit 255 */
 cmd('tty','print the name of this terminal','tty','prints the name of this terminal.',function(){P.typeLine('/dev/'+P.profile.tty)}); /* IRIX: the serial ports are ttyd1 to ttyd4 */
 cmd('stty','set the speed of the line','stty [ speed ]',function(pr){
   var D=['with a speed in baud, such as 300, 1200 or 9600, runs the line at that speed: ten bits a character, and you can read along. stty 0 goes back to normal. with no speed, reports it.'];
