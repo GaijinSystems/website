@@ -4091,7 +4091,7 @@ function runPipeline(stages){
     var last=i===stages.length-1,sink=null,keepSink,keepIn,keepErr,errs=null,epipe=null,ok=true,own=false,prefix=null,back=null,loop=null,doc=null,g0;
     if(st.hd!==undefined)queue(function(){hereText(HD[st.hd],function(L){doc=L},function(){doc=false})}); /* its here-document, worked out now */
     queue(function(){
-      keepSink=SINK;keepIn=STDIN;keepErr=ERRSINK;g0=GEN;
+      keepSink=SINK;keepIn=STDIN;keepErr=ERRSINK;g0=GEN;if(!i)ctx.gen=GEN; /* gen: a ^C on the way leaves the status as it says */
       if(ctx.streamed[i]){if(last&&JOB&&JOB.pids&&JOB.pids.length===stages.length)JOB.pids=null;trapHook('DEBUG');if(xtOn())xtrace(st.words,0,keepErr);STATUS=0;return} /* cat > f: it has written what came down the pipe as it came, and has ended with it */
       inner.pc={c:ctx,i:i};
       if(st.in!==null){
@@ -4173,6 +4173,7 @@ function runPipeline(stages){
       if(sink&&sink.broke&&LOOP==='exit')LOOP=loop; /* SIGPIPE ended that process only */
       if(prefix)Object.keys(prefix).forEach(function(n){if(prefix[n]===undefined)delete ENV[n];else ENV[n]=prefix[n]});
       if(!ctx.held[i]){codes[i]=STATUS;if(fg)FGN[i]=false}if(last)PIPEST=codes; /* a held stage's process says itself when it has ended */
+      if(last&&stages.length>1&&GEN===ctx.gen&&!ctx.held.some(Boolean))STATUS=pipeStatus(codes,CSH&&CSHBUILTIN.has((st.words||[])[0])&&st.sub===undefined); /* the a.outs run together (pipeGroup) say theirs themselves */
       var lost=i&&ctx.held[i-1];if(lost&&!lost.claimed&&lost.lost){lost.claimed=true;lost.lost()} /* this command did not take the one before it: that runs alone, into a pipe no one reads */
       if(!ok)return;
       if(st.out!==null&&sink&&!st.glass)writeFile(st.out,sink,true);
@@ -4183,6 +4184,19 @@ function runPipeline(stages){
       SINK=keepSink;STDIN=keepIn;ERRSINK=keepErr;
     },2); /* 2: in a killed job too, so that what it wrote stays in the file */
   });
+}
+function pipeStatus(codes,own){ /* the status a pipeline leaves, from each command's. bash and dash: the last one's. V7's and 4.3BSD's sh
+                                   (await): the first that is not 0 in the order they are reaped, and the real ones reap the last command
+                                   first, then the others in turn (simh: (exit 3) | (exit 5) gives 5, (exit 5) | (exit 3) | true 5, false | true 1).
+                                   IRIX's System V sh (await): the first that is not 0 as they ended, up to the last. csh (pjwait): the
+                                   last that is not 0, in the pipeline's order; a builtin of its own as the last command (own), run by the
+                                   shell itself, leaves its own (4.3BSD: false | echo x gives 0) */
+  var n=codes.length,rc=0,k;
+  if(PROFILE.bash||PROFILE.dos||PROFILE.noUnix||own)return codes[n-1];
+  if(CSH){for(k=0;k<n;k++)if(codes[k])rc=codes[k];return rc}
+  if(!SV&&codes[n-1])return codes[n-1];
+  for(k=0;k<n;k++)if(codes[k])return codes[k];
+  return 0;
 }
 function backtick(s,dq,done){ /* the first `command` outside single quotes. dq: starting inside "; done: what s carries straight on from, which decides a # at its very start */
   var a=-1,j,inDq=dq;
