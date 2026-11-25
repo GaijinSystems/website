@@ -1245,13 +1245,14 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.trapExit();P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
+},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.trapExit(true);P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 function shRun(a,raw){
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0));return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
   var fl='';
-  while(a.length>1&&/^-[xvenuc]+$/.test(a[0])&&!/c/.test(fl)&&(P.profile.bash||!fl)){fl+=a[0].slice(1);a=a.slice(1)} /* sh -x file, sh -xc 'cmd': the flags as set takes
-     them; -x traces the commands it runs. V7's and System V's options() read only the first word (sh -x -c cmd runs a file -c, as V7 under simh shows), dash and bash all of them */
+  while(a.length>1&&/^-[xvenuc]+$/.test(a[0])&&(P.profile.bash||!fl)){fl+=a[0].slice(1);a=a.slice(1)} /* sh -x file, sh -xc 'cmd': the flags as set takes
+     them; -x traces the commands it runs. V7's and System V's options() read only the first word (sh -x -c cmd runs a file -c, as V7 under simh shows), dash and bash all of them,
+     after -c too (sh -c -x 'cmd': the string is the first word that is not an option) */
   if(/x/.test(fl))P.xtrace(true);
   if(/c/.test(fl))a=['-c'].concat(a);
   var c=/c/.test(fl)&&/^\s*\S+\s+(?:-[xvenu]*c[xvenu]*\s+|-[xvenu]+\s+)*?(?:-[xvenu]*c[xvenu]*|'-c')\s+(.*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
@@ -1287,7 +1288,7 @@ P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run
   var d=P.bourne.dash()&&P.inEval;if(d)P.inEval(1);
   if(/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(/.test(line)) /* a compound command or a $( ): read as the shell reads a line */
     P.runScript(line.split('\n'),undefined,{name:P.inScript()?P.args()[0]:P.bourne.dash()?'sh':'bash'});
-  else P.exec(line);
+  else P.exec(line,true);
   if(d)P.queue(function(){P.inEval(-1)},true);
 }});
 /* V7's sh builtins (xec.c) that the other shells here have their own ways of doing or none of: umask, trap, times, exec, and newgrp,

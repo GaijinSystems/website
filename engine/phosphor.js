@@ -701,12 +701,13 @@ function deadline(ms,fired){ /* in a step: what it queues from now on (the progr
                                     a sleep or a read it is in ends, and the rest of its steps do not run; fired() then says what the status is.
                                     Call what this returns once it is all queued. Not in a background job or a pipeline's own queue: there it runs on */
   if(ASIDE||!inner)return function(){};
-  var end=ksOpen(),k=inner.ks,over=false,t=setTimeout(function(){
+  var end=ksOpen(),k=inner.ks,over=false,t;
+  (function arm(left){t=setTimeout(left>2147483647?function(){arm(left-2147483647)}:function(){ /* setTimeout waits 2^31-1 ms (24.8 days) at most: a longer time in parts */
     if(over)return;
     k.dead=true;k.then=function(){fired()};
     wakers.concat(FGP?FGP.wakers:[]).forEach(function(w){w()});
     if(READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)OPEN=ln} /* what comes next goes on where the cursor was */
-  },ms);
+  },Math.min(left,2147483647))})(ms);
   return function(){queue(function(){over=true;clearTimeout(t)},2);end()};
 }
 function ksOpen(){ /* in a step: what it queues from now on is one command; call what this returns once it is all queued */
@@ -2056,7 +2057,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     if(on!==undefined){TELE.on=!!on;ttGetty();TELE.free=0;PH.save('teletype',on?true:null)}
     return TELE.on;
   },
-  env:ENV,runScript:runScript,child:child,sub:subLine,keep:keep,exec:function(line){var x;queue(function(){x=XT;XT=false});execLine(line);queue(function(){XT=x},true)}, /* a program's command line (env, bash -c): no -x, which belongs to the shell that ran the program */v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
+  env:ENV,runScript:runScript,child:child,sub:subLine,keep:keep,exec:function(line,own){if(own){var b=PROFILE.bash&&!DASH;if(b)XLVL++;execLine(line);if(b)queue(function(){XLVL--},true);return}var x;queue(function(){x=XT;XT=false});execLine(line);queue(function(){XT=x},true)}, /* a program's command line (env, bash -c): no -x, which belongs to the shell that ran the program. own: a line this shell runs itself (eval), traced under -x, one PS4 level deeper in bash */v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
   fn:{ /* the shell's functions, for bash's and dash's type, command, declare, unset, export, local and set */
     has:function(n){return !CSH&&has(fnTab(),n)},names:function(){return Object.keys(fnTab()).sort()},
     text:function(n){return SV?fnShown(n,fnTab()[n]).slice(1):fnText(n)}, /* bash's way of printing it (declare -f, type, set); System V's printnam */
@@ -2879,9 +2880,10 @@ function cshKid(fn){CSHKID++;var back=keep();runAs('csh',fn);queue(function(){CS
 function runAs(sh,fn){ /* a shell of its own: without the -x of the one that started it; on Debian with its own traps, ignored ones kept, and its EXIT trap at its end */
   var x=XT,t=TRAPS;XT=false;if(PROFILE.bash){TRAPSTK.push(t);TRAPS=trapsFresh(t)}
   shAs(sh,fn);queue(function(){XT=x},true);
-  if(PROFILE.bash){trapExit();queue(function(){TRAPSTK.pop();TRAPS=t},true)}
+  if(PROFILE.bash){trapExit(true);queue(function(){TRAPSTK.pop();TRAPS=t},true)}
 }
-function trapExit(){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;trapRun(x)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too) */
+function trapExit(proc){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;if(proc)SCRIPTS++;trapRun(x,'exit');if(proc)queue(function(){SCRIPTS--;if(LOOP==='exit')LOOP=null},true)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too); an exit in it ends only that shell, with its status.
+   proc: a shell process of its own (runAs), whose script has ended: the trap still runs in it, not in the shell that started it */
 function shAs(sh,fn){ /* fn() with the grammar of sh ('sh' or 'csh'; on Debian 'sh' or 'bash') on a machine with both, back as it was once what it queued is done */
   if(PROFILE.bash&&PH.bourne.on){
     if(sh==='sh'&&!DASH){bourne(true);fn();queue(function(){bourne(false)},true);return}
@@ -2951,8 +2953,8 @@ function intTrap(){ /* what the shell reading now does with SIGINT: undefined (d
   var t=TRAPS[2];return TRAPS.sub&&t?undefined:t;
 }
 function trapRun(cmd,keep){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
-                               $? as it was, after it (keep: false, what the command leaves) */
-  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH;TRAPRUN++;if(b)XLVL++;execLine(cmd);queue(function(){TRAPRUN--;if(b)XLVL--;if(keep!==false){STATUS=st;SIGLIVE=sl}},true);
+                               $? as it was, after it (keep: false, what the command leaves; 'exit', what an exit in it gave) */
+  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH;TRAPRUN++;if(b)XLVL++;execLine(cmd);queue(function(){TRAPRUN--;if(b)XLVL--;if(keep!==false&&!(keep==='exit'&&LOOP==='exit')){STATUS=st;SIGLIVE=sl}},true);
 }
 var NOERR=0; /* bash: the commands being run are an if's or a loop's test, where a failure is no error */
 function trapHook(k){ /* in a step: bash's DEBUG trap, before a command, or its ERR trap, after one that failed. Neither is in a function, ( ) or `command` (no -T or -E), nor in a trap */
@@ -5273,7 +5275,7 @@ function pipeReader(stages,i,tty,whole){ /* what the command at stages[i] does w
                                   head -5 or read: they stop reading and exit, and the loop's next write gets SIGPIPE; cat, grep, tr
                                   and tee pass what they read on, and stop once their own pipe's reader has */
   var st=stages[i],w=st&&st.words,gone={done:true,take:function(){}};
-  if(!st||st.sub!==undefined||!w.length||markNode(w[0]))return null;
+  if(!st||st.sub!==undefined||!w.length||markNode(w[0])||!CSH&&has(fnTab(),w[0]))return null; /* a shell function of that name runs instead */
   if(st.in!==null||st.here!==undefined)return gone; /* it reads a file instead */
   function lines(n,bytes,live){var r={done:n<=0,live:live,take:function(l,part){
     if(live&&!r.done){var cut=bytes&&l.length+(part?0:1)>n,t=cut?l.slice(0,n):l;typeLine(t,null,null,{glass:true,open:!!part||cut})} /* head writes each line as it reads it, to the terminal */
@@ -5763,6 +5765,7 @@ function capture(cmd,then,input){ /* in a step: run cmd as a `command` does, the
     SUB++;own=true;
     if(!sum){XLVL++;back=keep();trapsSub();was=SUBSH;shell=SHID;see=JOBSEE;ld=LOOPD;lu=LOOPUP;JOBSEE=PROFILE.bash&&!DASH?(JOBSEE!==null?JOBSEE:SHID):null;SUBSH=SUB;SHID=++SHIDS;LOOPUP=CSH?0:LOOPUP+LOOPD;LOOPD=0;LOOP=null} /* exit in it ends only it; a break or continue there leaves the loops it is in, and so ends it (loop()) */
     execLine(t);
+    if(!sum)trapExit(); /* its EXIT trap, as a ( )'s, its output captured too */
   });
   queue(function(){
     if(!own)return;SINK=keepSink;STDIN=keepIn;SUB--;
@@ -6506,7 +6509,7 @@ function driverEcho(q){ /* a machine's echo of a control key {says, rev, nl, cr,
 function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt */
   if(bufNode&&!READ&&MODE==='wait'){leavePrompt();prompt(PROFILE.loginPrompt,'login');return} /* an idle line: ^C wakes it as RETURN does */
   var it=intTrap(),busy=!(bufNode&&!READ),bsh=PROFILE.bash&&!CSH; /* busy: a command is running */
-  if(V7SH()&&it===''&&busy){atCursor('^C');HOLD=false;resumeHeld();return} /* V7's sh after trap '' 2: SIG_IGN, which its children keep across exec */
+  if(V7SH()&&it===''&&busy){HOLD=false;resumeHeld();return} /* V7's sh after trap '' 2: SIG_IGN, which its children keep across exec. Nothing shows: the tty echoes no DEL, and no one prints a newline (V7 under simh) */
   if(bsh&&it===''&&busy&&!(READ&&TRAP)){if(READ)atCursor('^C');else intEcho(true);HOLD=false;resumeHeld();return} /* bash and dash: the same, and the tty's ^C stays in the line the command's output goes on in */
   if(bsh&&it===''&&!busy&&MODE==='shell'){if(DASH)intDrop();return} /* at the prompt: bash's readline gets no SIGINT and the line stays; dash's tty throws away what was typed, and the read goes on */
   if(bsh&&it&&!busy&&MODE==='shell'&&DASH){intDrop();DPEND=it;return} /* dash catches it in its read, which goes on: the trap runs once a line has come */
