@@ -2050,7 +2050,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,zeroDev:zeroDev,zeroFlow:zeroFlow,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,lines:splitLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
   prefixed:function(next){if(next){PFXNEXT=Object.create(null);next.forEach(function(k){PFXNEXT[k]=true})}return PFXNOW?Object.keys(PFXNOW):[]}, /* the names a NAME=value before this command set for it alone; next: those of the command it runs in its place */
   lastArg:function(v){if(v!==undefined)BLAST=String(v);return BLAST}, /* bash's $_, which a bash -c starts with and leaves behind */
-  status:function(n,sig){STATUS=n;SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */bashAt:function(){return bashAt()},lastStatus:function(){return PREV},globRe:globRe,glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */inScript:function(){return SCRIPTS>0},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
+  status:function(n,sig){STATUS=n;SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */bashAt:function(){return bashAt()},lastStatus:function(){return PREV},trapStatus:function(){var t=TRAPST[TRAPST.length-1];return t&&t.sh===SHID?t.st:null},globRe:globRe,glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */inScript:function(){return SCRIPTS>0},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
   args:function(a){if(a)ARGS=a;return ARGS},baud:function(b){if(b!==undefined)BAUD=b;return BAUD},teletype:function(){return TELE.on?TELE:null}, /* the Teletype Model 33's line: lcase, speed */
   teletypeMode:function(on){ /* the teletype command: null where it is not offered; on or off, remembered in this browser */
     if(!TELE.ok)return null;
@@ -2075,7 +2075,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     later:function(d,env,fn){var t=BSH[BSH.length-1];if(BSH.length<=d||!t.tty)return false;if(env)t.was.env=Object.assign(Object.create(null),env);var f0=t.after;t.after=f0?function(){f0();fn()}:fn;return true}, /* it ends: env (if given), then fn() */
     wrapSh:function(){ /* the machine has it, as /bin/sh: sh at the terminal starts one, which exit or ^D ends; sh file and sh -c run theirs with it. The sh it wraps */
       PH.bourne.on=true;var sh=PH.cmds.sh;
-      if(sh)PH.cmds.sh=function(a,raw,w){if(!a.length&&!PH.stdin()&&!PH.subshell()&&!PH.inScript()){PH.bourne.start();return}PH.bourne.run(function(){sh(a,raw,w)})};
+      if(sh)PH.cmds.sh=function(a,raw,w){if(!a.length&&!PH.stdin()&&!PH.subshell()&&!PH.inScript()){PH.bourne.start();return}if(PROFILE.bash&&!DASH)BLAST=w[0].indexOf('/')>=0?w[0]:'/usr/bin/'+w[0];PH.bourne.run(function(){sh(a,raw,w)})}; /* its $_ starts as the _ in its environment: from bash the program's path, from dash dash's own $_ */
       return sh;
     },
     leave:function(st){if(!PH.bourne.canLeave())return false;bourne(false);STATUS=st;return true}, /* an su newer than this sh is left first */
@@ -2518,15 +2518,16 @@ function grammar(sh){ /* the shell's grammar and builtins: sh's (true) or the ma
   }
   SV=!!PROFILE.sysv&&!CSH&&!PROFILE.bash&&BSH.length>0;
 }
+function ttyShells(){var n=0;for(var i=0;i<BSH.length;i++)if(BSH[i].tty)n++;return n}
 function shTop(){ /* is the shell reading now a Bourne shell: one started since an su that started the user's own, else that one's, else any */
   if(RP&&RP.su&&RP.sh&&BSH.length<=RP.bsh)return RP.sh==='sh';
   return BSH.length>0&&!BSH[BSH.length-1].bash;
 }
 function bourne(on,tty,bash){ /* a Bourne shell starts (tty: at the terminal) or ends. bash: on Debian, a bash at the terminal instead (on IRIX, a csh), which ends the same way */
-  if(on){var fw=FNS,ew=FNENV;if(PROFILE.bash){var inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh}BSH.push({xt:XT,fns:fw,fenv:ew,tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign(Object.create(null),ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs()}:null,traps:tty&&PROFILE.bash?TRAPS:null});XT=false;if(tty&&PROFILE.bash){TRAPS=trapsFresh(TRAPS);if(bash)TRAPS.hard=new Set()} /* bash at the terminal may trap what it started with ignored */if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
+  if(on){var fw=FNS,ew=FNENV;if(PROFILE.bash){var inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh}BSH.push({xt:XT,fns:fw,fenv:ew,tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign(Object.create(null),ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs(),blast:BLAST}:null,traps:tty&&PROFILE.bash?TRAPS:null});XT=false;if(tty&&PROFILE.bash){TRAPS=trapsFresh(TRAPS);if(bash)TRAPS.hard=new Set()} /* bash at the terminal may trap what it started with ignored */if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(tty&&PROFILE.bash){var sw=String(SOURCE||'').trim().split(/\s+/);BSH[BSH.length-1].was.blast=sw[sw.length-1];BLAST=sw[0].indexOf('/')>=0?sw[0]:'/usr/bin/'+sw[0]} /* $_: the new one starts with the _ its parent put in its environment, the program's path; the parent's is the last word of the command that started it */if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
   if(!BSH.length)return;
   var b=BSH.pop(),w=b.was;XT=b.xt;if(b.traps)TRAPS=b.traps;
-  if(w){if(w.back)w.back();refill(ENV,w.env);if(find(w.cwd,true))ST.cwd=w.cwd;ARGS=w.args;DLN0=w.ln[0];DSKIP=w.ln[1];PH.aliases=w.al}
+  if(w){if(w.back)w.back();refill(ENV,w.env);if(PROFILE.bash)BLAST=w.blast;if(find(w.cwd,true))ST.cwd=w.cwd;ARGS=w.args;DLN0=w.ln[0];DSKIP=w.ln[1];PH.aliases=w.al}
   if(PROFILE.bash){FNS=b.fns;FNENV=b.fenv} /* the functions of the shell it goes back to */
   else if(b.opt){if(b.opt.length)ENV.OPTIND=b.opt[0];else delete ENV.OPTIND} /* sh -c or sh file from csh: OPTIND was that sh's own */
   grammar(shTop());
@@ -2878,11 +2879,11 @@ function noRead(word,T){ /* a script that may be run but not read: what the shel
 var CSHKID=0; /* 4.3BSD: a csh of its own (csh -c, csh file, a script that starts with #) is running a script: not the login shell */
 function cshKid(fn){CSHKID++;var back=keep();runAs('csh',fn);queue(function(){CSHKID--;back()},true)} /* fn as such a csh, a process of its own */
 function runAs(sh,fn){ /* a shell of its own: without the -x of the one that started it; on Debian with its own traps, ignored ones kept, and its EXIT trap at its end */
-  var x=XT,t=TRAPS;XT=false;if(PROFILE.bash){TRAPSTK.push(t);TRAPS=trapsFresh(t)}
+  var x=XT,t=TRAPS;XT=false;if(PROFILE.bash){TRAPSTK.push(t);TRAPS=trapsFresh(t);queue(function(){SCREND=null},true)}
   shAs(sh,fn);queue(function(){XT=x},true);
   if(PROFILE.bash){trapExit(true);queue(function(){TRAPSTK.pop();TRAPS=t},true)}
 }
-function trapExit(proc){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;if(proc)SCRIPTS++;trapRun(x,'exit');if(proc)queue(function(){SCRIPTS--;if(LOOP==='exit')LOOP=null},true)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too); an exit in it ends only that shell, with its status.
+function trapExit(proc){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;var at=SCRLN;if(proc){SCRIPTS++;SCRLN=SCREND}trapRun(x,'exit');if(proc)queue(function(){SCRIPTS--;SCRLN=at;if(LOOP==='exit')LOOP=null},true)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too); an exit in it ends only that shell, with its status.
    proc: a shell process of its own (runAs), whose script has ended: the trap still runs in it, not in the shell that started it */
 function shAs(sh,fn){ /* fn() with the grammar of sh ('sh' or 'csh'; on Debian 'sh' or 'bash') on a machine with both, back as it was once what it queued is done */
   if(PROFILE.bash&&PH.bourne.on){
@@ -2952,16 +2953,21 @@ function intTrap(){ /* what the shell reading now does with SIGINT: undefined (d
   if(!PROFILE.bash||CSH)return undefined;
   var t=TRAPS[2];return TRAPS.sub&&t?undefined:t;
 }
-function trapRun(cmd,keep){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
-                               $? as it was, after it (keep: false, what the command leaves; 'exit', what an exit in it gave) */
-  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH;TRAPRUN++;if(b)XLVL++;execLine(cmd);queue(function(){TRAPRUN--;if(b)XLVL--;if(keep!==false&&!(keep==='exit'&&LOOP==='exit')){STATUS=st;SIGLIVE=sl}},true);
+var TRAPST=[]; /* the $? each running trap started with, and the shell it runs in: a bare exit in a trap exits with it (bash's and dash's exit) */
+function trapRun(cmd,keep,here){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
+                               $? as it was, after it (keep: false, what the command leaves; 'exit', what an exit in it gave). Its errors count its own
+                               lines from 1, as a string the shell evaluates (bash: "bash: line 1:", dash: "dash: 1:"); here: bash's DEBUG and ERR traps,
+                               which say the line of the script they ran at */
+  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH,at=SCRLN,dat=DAT;TRAPRUN++;if(b)XLVL++;TRAPST.push({st:st,sh:SHID});
+  if(!here){if(SCRLN)SCRLN={name:SCRLN.name,ln:1};if(DASH)DAT=1}
+  execLine(cmd);queue(function(){TRAPRUN--;TRAPST.pop();if(!here){SCRLN=at;DAT=dat}if(b)XLVL--;if(keep!==false&&!(keep==='exit'&&LOOP==='exit')){STATUS=st;SIGLIVE=sl}},true);
 }
 var NOERR=0; /* bash: the commands being run are an if's or a loop's test, where a failure is no error */
 function trapHook(k){ /* in a step: bash's DEBUG trap, before a command, or its ERR trap, after one that failed. Neither is in a function, ( ) or `command` (no -T or -E), nor in a trap */
   if(!PROFILE.bash||DASH||TRAPRUN||FNDEPTH||TRAPS.sub)return;
   var x=TRAPS[k];if(!x)return;
   if(k==='ERR'&&(STATUS===0||NOERR||LOOP))return;
-  trapRun(x);
+  trapRun(x,undefined,true);
 }
 var XT=false,XLVL=0; /* set -x: the shell reading now prints each command before it runs it (a shell it starts has it off: bourne()); XLVL: how many $( ) deep, for bash's PS4 */
 var V7INT=new Set(['cd','read','set',':','trap','login','wait','eval','.','newgrp','readonly','export','chdir','break','continue','shift','exit','exec','times','umask']); /* V7's sh: its commands[] (msg.c) */
@@ -3014,7 +3020,15 @@ function xtQuote(w,re){ /* the right side of [[ == ]] or [[ =~ ]] as bash's trac
     return v.replace(/[\s\S]/g,function(c){return !re||/[.\[\]()*+?{}|^$\\]/.test(c)?'\\'+c:c});
   }).join('');
 }
-function runOne(s,words,src){
+function runOne(s,words,src){ /* a simple command, and then $_: the last word of it (bash's bind_lastarg; dash's lastarg, only when it reads from the
+                                  terminal and not in a function), set once it is done: a function's body still sees the one before. A process of its own
+                                  (a pipeline's command, ( ), $( )) changes only its own: keep() */
+  var W=words||s.trim().split(/\s+/),la=s.trim()&&W[0]?W[W.length-1].replace(FNSKIP,''):null;
+  var set=la!==null&&(bashy()||DASH&&!FNDEPTH&&(!SCRIPTS||SCRIPTS===DOTD)),tt=ttyShells();
+  runCmd(s,words,src);
+  if(set)queue(function(){if(ttyShells()===tt)BLAST=la},true); /* not when it started or ended a shell at the terminal: bourne() sees to that one's */
+}
+function runCmd(s,words,src){
   SIGLIVE=false;
   var typed=s; /* the line as typed, blanks and all, for a machine's own fallback (CMS) */
   s=s.trim();
@@ -3022,7 +3036,6 @@ function runOne(s,words,src){
   words=words||s.split(/\s+/);
   PFXNOW=PFXNEXT;PFXNEXT=null;
   if(!s||!words[0])return;
-  if(bashy())BLAST=words[words.length-1].replace(FNSKIP,''); /* bash's $_: the last word of the simple command before (bind_lastarg) */
   var nofn=words[0].charAt(0)===FNSKIP; /* command name: no function */
   if(nofn){words=[words[0].slice(1)].concat(words.slice(1));s=s.replace(FNSKIP,'');SOURCE=SOURCE.replace(FNSKIP,'');if(!words[0])return}
   if(PROFILE.dcl&&typeof PH.symbols==='function'){ /* VMS's DCL: NAME :== value defines a symbol whatever NAME is, a command's name too: the machine's own parser sees
@@ -3360,7 +3373,7 @@ function envOf(k){
   var sl=PROFILE.bash&&/^\{(\w+|[@*]):([^:}]*)(?::([^}]*))?\}$/.exec(k);
   if(sl){if(DASH)badSub(k);return substr(sl[1],sl[2],sl[3],k)}
   if(bashy()&&k==='PIPESTATUS')return String(PIPEST[0]);
-  if(bashy()&&(k==='_'||k==='{_}'))return BLAST;
+  if((bashy()||DASH)&&(k==='_'||k==='{_}'))return BLAST; /* dash's too, which outside its prompt is the _ it was started with */
   if(k.charAt(0)==='{')return envOf(k.slice(1,-1)); /* ${name} is $name */
   if(k==='?')return String(STATUS);
   if(k==='!')return LASTBG; /* sh: the last process started with & */
@@ -3638,7 +3651,7 @@ var META='|&<>$`"\'\\# ;',SEP='\uE010'; /* SEP: where a `command`'s output start
 function guard(t,spaces){
   return t.replace(spaces?/[|&<>$`"'\\# ;]/g:/[|&<>$`"'\\#;]/g,function(c){return String.fromCharCode(0xE000+META.indexOf(c))});
 }
-function unguard(t){return t.replace(/\uE010|\uE014/g,'').replace(/\uE013/g,' ').replace(/[\uE000-\uE00B]/g,function(c){return META.charAt(c.charCodeAt(0)-0xE000)})}
+function unguard(t){return t.replace(/\uE010|\uE014/g,'').replace(/\uE013/g,' ').replace(/\uE016/g,'\n').replace(/[\uE000-\uE00B]/g,function(c){return META.charAt(c.charCodeAt(0)-0xE000)})}
 function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,raw,in,out,app}]}]. o.check: only read it, for its syntax: no variables, no wildcards */
   var check=!!(o&&o.check);
   var list=[],stages=[],op=null,w=null,quoted=false,fromVar=false,redir=null,i=0,piped=false,at=0,neg=false,timed=null,pd=0; /* at: where this stage's text starts. neg, timed: bash's ! and time before a pipeline. pd: ( kept in words, not yet closed */
@@ -4240,7 +4253,14 @@ function substitute(s,then,done,dq){ /* run every `command`, left to right, put 
   if(!m){then(done+s);return}
   var before=done+(PROFILE.bash&&s.indexOf('`'+SUM,m.a)>=0?varsNow(s.slice(0,m.a),!!dq):s.slice(0,m.a)); /* bash expands a word at a time: $y before a $((y++)) after it is the value before */
   /* x=`command`, and csh's set x = `command`, are one word whatever it prints */
-  capture(m.cmd,function(sink){substitute(s.slice(m.b+1),then,before+SEP+guard(sink.join(' '),/(^|\s)[A-Za-z_]\w*=$/.test(before)||CSH&&/(^|&&|\|\||\))\s*set\s[^&|]*=\s*$/.test(before.replace(/"[^"]*"|'[^']*'/g,'q'))),m.dq)});
+  capture(m.cmd,function(sink){var one=/(^|\s)[A-Za-z_]\w*=$/.test(before)||CSH&&/(^|&&|\|\||\))\s*set\s[^&|]*=\s*$/.test(before.replace(/"[^"]*"|'[^']*'/g,'q'));substitute(s.slice(m.b+1),then,before+SEP+guard(subText(sink,one||m.dq),one),m.dq)});
+}
+var NLKEEP='\uE016'; /* a newline a `command` printed, kept in its word: unguard makes it a newline again */
+function subText(L,keep){ /* what a `command` printed, as its value: sh, bash and dash drop the newlines at its end and keep those inside (keep: in " " and
+                             in an assignment, where they stay in the word; elsewhere they split words as a blank does). csh makes each line a word of its own */
+  if(CSH)return L.join(' ');
+  L=L.slice();while(L.length&&L[L.length-1]==='')L.pop();
+  return L.join(keep?NLKEEP:' ');
 }
 function varsNow(t,dq){ /* t with its $names' values in place (guarded), outside single quotes; dq: it starts inside " ". Not "${x[@]}", which makes words */
   var o='',j,m;
@@ -5130,6 +5150,7 @@ function execText(seg,failed){ /* failed: told when the line could not be read, 
 }
 /* for, while, until, if, case (and csh's foreach): read into a tree, then run with the queue */
 var SCRLN=null; /* the script that is running, {name, ln: the line of the command it is on}, for bash's errors: name: line N: */
+var SCREND=null; /* the SCRLN of the script that ended last: its shell's EXIT trap, run after it, still names it */
 var WANT='',DWANT='',MORE={},LOOP=null,LOOPN=0,SCRIPTS=0,SUB=0,SUBSH=0,LOOPD=0,LOOPUP=0,LOOPSUB=[]; /* SUB: inside a pipeline stage or `command`, each its own process; SUBSH: the SUB of the ( ) it is in; LOOPD: how many loops deep;
                                                                                          LOOPSUB: the SUB of each loop running: break and continue are for a loop of their own process (echo | while ...) */
 function statements(lines){ /* S.ln: the line each starts on */
@@ -5277,6 +5298,7 @@ function pipeReader(stages,i,tty,whole){ /* what the command at stages[i] does w
   var st=stages[i],w=st&&st.words,gone={done:true,take:function(){}};
   if(!st||st.sub!==undefined||!w.length||markNode(w[0])||!CSH&&has(fnTab(),w[0]))return null; /* a shell function of that name runs instead */
   if(st.in!==null||st.here!==undefined)return gone; /* it reads a file instead */
+  if((builtinNow(w[0])||V7SH()&&V7INT.has(w[0]))&&!/^(read|mapfile|readarray|\.|source|eval|exec|command|builtin|time|nice|nohup|fg|bg|wait)$/.test(w[0]))return gone; /* the shell's own true, :, echo, printf, exit ...: it reads nothing, and its process ends at once (bash: yes | true, PIPESTATUS 141 0), so the writer's next write gets SIGPIPE. Not those that read, or run another command */
   function lines(n,bytes,live){var r={done:n<=0,live:live,take:function(l,part){
     if(live&&!r.done){var cut=bytes&&l.length+(part?0:1)>n,t=cut?l.slice(0,n):l;typeLine(t,null,null,{glass:true,open:!!part||cut})} /* head writes each line as it reads it, to the terminal */
     if((n-=(bytes?l.length:0)+(part?0:1))<=0)r.done=true}};return r}
@@ -5599,9 +5621,9 @@ function runScript(lines,args,dot){ /* a script: a tree of statements, inside th
   queue(function(){
     if(!ran)return; /* ^C got in first, or there were too many */
     var out=dot&&LOOP==='exit'&&!PROFILE.dos; /* an exit in a . file is the shell's own: it ends the script that ran the . too, or at the terminal the shell */
-    SCRIPTS--;if(dot)DOTD--;else if(keepFn){FNDEPTH=keepFn[0];FNFR=keepFn[1];DOTD=keepFn[2]}SUB=keepSub;SHID=keepShell;JOBSEE=keepSee;SCRLN=keepAt;LOOP=out?'exit':dot&&(LOOP==='break'||LOOP==='continue')?LOOP:null; /* a break or continue in a . file goes on to the caller's loop */if(!dot){LOOPSUB=keepLS;LOOPD=keepLD;LOOPUP=keepLU;LOOPN=0}
+    SCRIPTS--;if(dot)DOTD--;else if(keepFn){FNDEPTH=keepFn[0];FNFR=keepFn[1];DOTD=keepFn[2]}SUB=keepSub;SHID=keepShell;JOBSEE=keepSee;if(!dot)SCREND=SCRLN;SCRLN=keepAt;LOOP=out?'exit':dot&&(LOOP==='break'||LOOP==='continue')?LOOP:null; /* a break or continue in a . file goes on to the caller's loop */if(!dot){LOOPSUB=keepLS;LOOPD=keepLD;LOOPUP=keepLU;LOOPN=0}
     if(!PROFILE.dos&&!(dot&&!args))ARGS=keep;
-    if(dot&&bashy()&&!TRAPRUN&&!TRAPS.sub&&TRAPS.RETURN&&!LOOP)trapRun(TRAPS.RETURN); /* bash's RETURN trap, as a . file ends */
+    if(dot&&bashy()&&!TRAPRUN&&!TRAPS.sub&&TRAPS.RETURN&&!LOOP)trapRun(TRAPS.RETURN,undefined,true); /* bash's RETURN trap, as a . file ends */
     if(out&&!SCRIPTS&&!SUB&&!(ASIDE&&ASIDE.job)&&has(CMDS,'exit'))queue(function(){var st=String(STATUS);LOOP=null;CMDS.exit([st],'exit '+st,['exit',st]);if(!LOOP)LOOP='exit'}); /* the rest of the line does not run */
   },true);
 }
@@ -5611,6 +5633,7 @@ function keep(lasting){ /* a program's child shell starts here: what the shell d
   var cwd=ST.cwd,args=ARGS.slice(),env=Object.assign(Object.create(null),ENV),vars=Object.assign(Object.create(null),CSHV),wds=Object.assign(Object.create(null),CSHW),arr=arrClone(),al=PH.aliases;
   var ints=Object.assign(Object.create(null),INTV); /* bash's declare -i names */
   var bg=LASTBG; /* $!: the child starts with its parent's, and what it starts with & is its own */
+  var blast=BLAST; /* $_: so is bash's (a pipeline's commands, ( ) and $( ) leave the shell's as it was) */
   var top=BSH[BSH.length-1],sv=top&&top.sv?svCopy(top.sv):null; /* System V sh: the shell's functions, readonly names and hash table, which the child's own do not change */
   var fns=FNS; /* bash's and dash's functions: the child's own definitions go with it */
   var traps=trapsCopy(TRAPS); /* and their traps */
@@ -5627,7 +5650,7 @@ function keep(lasting){ /* a program's child shell starts here: what the shell d
     arrRefill(arr);
     PH.aliases=al;
     refill(INTV,ints);
-    LASTBG=bg;
+    LASTBG=bg;BLAST=blast;
     if(top){if(sv)top.sv=svCopy(sv);else delete top.sv}
     FNS=fns;
     TRAPS=traps;
