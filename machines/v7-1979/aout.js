@@ -153,22 +153,34 @@ function walk(f){
 
 /* ---------- a run: the kernel, its processes, and the terminal ---------- */
 var RUN=null;
-function start(path,argv,done){ /* run the program at path with argv, as sh would; done() when it has ended */
-  var K=new P.V7Kernel(host),piped=P.piped(),S=P.stdin(),r={K:K,intr:false,top:null,term:'',out:'',tin:[],wait:[]};
-  K.out=function(q,b,f){
-    var s=strOf(b).replace(/\0/g,'');
-    if(f.kind==='out'&&piped){r.out+=s;var i=r.out.lastIndexOf('\n');if(i>=0){P.say(r.out.slice(0,i).split('\n'));r.out=r.out.slice(i+1)}return}
-    s=s.replace(/[\x80-\xff]/g,function(c){return String.fromCharCode(c.charCodeAt(0)&127)});
-    r.term+=s;
-    var j=r.term.lastIndexOf('\n');
-    if(j>=0){var L=r.term.slice(0,j).split('\n');r.term=r.term.slice(j+1);if(f.kind==='err')L.forEach(function(l){P.typeLine(l,'err')});else P.say(L)}
-  };
-  K.ttyRead=function(q,buf,cnt,cb){
-    if(r.tin.length){give(q,buf,cnt,cb);return}
-    q.state='sleep';q.waiting='tty';
-    var w={q:q,buf:buf,cnt:cnt,cb:cb};r.wait.push(w);
-    q.wake=function(intr){q.wake=null;q.waiting=null;r.wait.splice(r.wait.indexOf(w),1);if(intr)cb(-4)};
-  };
+function start(path,argv,done){ /* run the program at path with argv, as sh would; done() when it has ended. A program whose output goes
+                                   straight into another a.out (P.pipeNext) waits for it, and the two run in the one kernel joined by a
+                                   pipe of its own, as sh's pipeline: the writer sleeps once PIPSIZ bytes wait, and gets SIGPIPE once the
+                                   reader has gone */
+  var held=P.pipeHeld?P.pipeHeld():null,G=held&&held.x,nx=P.pipeNext?P.pipeNext():null,nn=nx&&findProg(nx.words[0]);
+  if(G&&G.r.over)G=null; /* it has run alone already */
+  var K=G?G.K:new P.V7Kernel(host),S=P.stdin(),r=G?G.r:{K:K,intr:false,top:null,term:'',out:'',tin:[],wait:[]};
+  r.piped=P.piped(); /* where the last program's output goes: the pipeline's */
+  if(!G){
+    K.out=function(q,b,f){
+      var s=strOf(b).replace(/\0/g,'');
+      if(f.kind==='out'&&r.piped){
+        r.out+=s;var i=r.out.lastIndexOf('\n');if(i>=0){P.say(r.out.slice(0,i).split('\n'));r.out=r.out.slice(i+1)}
+        if(P.pipeGone&&P.pipeGone()){K.psignal(q,13);return -32} /* the command it writes into has read all it wants and gone: SIGPIPE, EPIPE */
+        return;
+      }
+      s=s.replace(/[\x80-\xff]/g,function(c){return String.fromCharCode(c.charCodeAt(0)&127)});
+      r.term+=s;
+      var j=r.term.lastIndexOf('\n');
+      if(j>=0){var L=r.term.slice(0,j).split('\n');r.term=r.term.slice(j+1);if(f.kind==='err')L.forEach(function(l){P.typeLine(l,'err')});else P.say(L)}
+    };
+    K.ttyRead=function(q,buf,cnt,cb){
+      if(r.tin.length){give(q,buf,cnt,cb);return}
+      q.state='sleep';q.waiting='tty';
+      var w={q:q,buf:buf,cnt:cnt,cb:cb};r.wait.push(w);
+      q.wake=function(intr){q.wake=null;q.waiting=null;r.wait.splice(r.wait.indexOf(w),1);if(intr)cb(-4)};
+    };
+  }
   function give(q,buf,cnt,cb){ /* a line, or the part of one a short read leaves, from what was typed */
     var l=r.tin[0];if(l===null){r.tin.shift();cb(0);return}
     var n=Math.min(cnt,l.length);
@@ -176,62 +188,93 @@ function start(path,argv,done){ /* run the program at path with argv, as sh woul
     if(n<l.length)r.tin[0]=l.subarray(n);else r.tin.shift();
     cb(n);
   }
+  if(!G)r.give=give;
   var q=K.newProc(null);r.top=q;
   q.uid=root()?0:uidOf(P.st.user);q.gid=root()?0:gidOf(P.st.user);q.cwd=P.st.cwd;q.umask=P.umask();
-  q.fd[0]=S?{pipe:{buf:bytesOf(P.joined(S)),pos:0,len:bytesOf(P.joined(S)).length,readers:1,writers:0},r:true,count:1}:{tty:true,r:true,count:1};
-  q.fd[1]={tty:true,w:true,kind:'out',count:1};
+  if(G){q.fd[0]={pipe:G.pb,r:true,count:1};G.pb.readers++}
+  else q.fd[0]=S?{pipe:{buf:bytesOf(P.joined(S)),pos:0,len:bytesOf(P.joined(S)).length,readers:1,writers:0},r:true,count:1}:{tty:true,r:true,count:1};
+  var pb=nn&&mine(nn)?{buf:new Uint8Array(8192),pos:0,len:0,readers:0,writers:1}:null; /* the pipe into the next a.out */
+  q.fd[1]=pb?{pipe:pb,w:true,count:1}:{tty:true,w:true,kind:'out',count:1};
   q.fd[2]={tty:true,w:true,kind:'err',count:1};
   var env=Object.keys(P.env).filter(function(k){return P.env[k]!=null}).map(function(k){return k+'='+P.env[k]});
   var e=K.execve(q,path,argv,env);
-  if(e<0){done(-e);return}
-  K.onExit=function(x){if(x===q)finish()};
-  function finish(){
-    if(r.over)return;r.over=true;
-    K.procs.slice().forEach(function(x){if(x!==q&&x.state!=='zombie')K.exit(x,9,true)});
-    K.sync();RUN=null;
-    if(r.out){P.say(Object.assign([r.out],{open:true}));r.out=''}
-    if(r.term){P.say(Object.assign([r.term],{open:true}));r.term=''}
-    var w=q.xstat,sig=w&0o177;
-    if(sig){
-      if(SYSMSG[sig])P.typeLine(SYSMSG[sig]+(w&0o200?' - core dumped':''),'err');
-      P.status(128+sig);
-    }else P.status((w>>8)&255);
-    sync();
-    done(0);
+  var tops=(G?G.tops:[]).concat(e<0?[]:[{q:q,h:null}]);
+  if(e<0){
+    K.exit(q,0,false);K.reap(q);
+    if(G)go(tops,true); /* the one before it runs on alone, and its reader is not there */
+    done(-e);return;
   }
-  RUN=r;
-  function step(){
-    if(r.over)return;
-    if(r.intr){r.over=true;RUN=null;K.sync();return}
-    var t0=clock(),ran=0;
-    for(;;){
-      var any=false;
-      K.procs.slice().forEach(function(x){if(x.state==="run"&&!r.over){ran+=K.exec(x,20000);any=true}});
-      if(r.over)return;
-      if(!any){
-        var al=K.procs.filter(function(x){return x.alarm&&x.state!=='zombie'}).sort(function(a,b){return a.alarm-b.alarm})[0];
-        if(r.wait.length){ask();return}
-        if(al){var dt=Math.max(0,al.alarm-clock());al.alarm=0;P.queue(function(){return P.sleep(dt)});P.queue(function(){K.psignal(al,14);return step()});return}
-        if(K.procs.some(function(x){return x.state==='sleep'&&x.waiting==='pause'})){r.over=true;RUN=null;K.sync();P.status(0);return} /* paused for good */
-        finish();return;
-      }
-      if(clock()-t0>40||ran>150000)break; /* about 10 ms of the browser's time, then the page has its turn */
+  if(pb){
+    var me=tops[tops.length-1],next={K:K,r:r,tops:tops,pb:pb};
+    me.h=P.pipeHold(next);
+    if(me.h){me.h.lost=function(){go(tops,true)};done(0);return} /* it runs once the next command has joined it */
+    q.fd[1]={tty:true,w:true,kind:'out',count:1};
+  }
+  go(tops,false);
+  function go(T,alone){ /* run the kernel until each of T, the pipeline's processes, has ended. alone: the shell's status is not theirs */
+    var order=[];
+    if(alone){T[T.length-1].q.fd[1].pipe.readers=0} /* no reader: its first write gets SIGPIPE */
+    K.onExit=function(x){
+      var t=T.filter(function(y){return y.q===x})[0];if(!t)return;
+      order.push(t);
+      if(t.h)t.h.end(code(x));
+      if(order.length===T.length)finish();
+    };
+    function code(x){var w=x.xstat,sig=w&0o177;return sig?128+sig:(w>>8)&255}
+    function finish(){
+      if(r.over)return;r.over=true;
+      K.procs.slice().forEach(function(x){if(x.state!=='zombie')K.exit(x,9,true)});
+      K.sync();RUN=null;
+      if(r.out){P.say(Object.assign([r.out],{open:true}));r.out=''}
+      if(r.term){P.say(Object.assign([r.term],{open:true}));r.term=''}
+      var rc=0;
+      order.forEach(function(t){ /* sh's await(): each death by a signal is said (another than the last with its process id first), and a
+                                    newline ends it; the status is the first that is not 0 */
+        var w=t.q.xstat,sig=w&0o177;
+        if(sig){
+          if(SYSMSG[sig])P.typeLine((t!==T[T.length-1]?t.q.pid+' ':'')+SYSMSG[sig]+(w&0o200?' - core dumped':''),'err');
+          else if(T.length>1)P.typeLine('','err');
+        }
+        if(!rc)rc=code(t.q);
+      });
+      if(!alone)P.queue(function(){P.status(rc)}); /* after what it says, which goes out as an error */
+      sync();
+      if(!alone)done(0);
     }
-    if(!piped&&r.term){P.say(Object.assign([r.term],{open:true}));r.term=''}
-    P.queue(function(){return P.sleep(4)});P.queue(step); /* the page has its turn first: a step queued from a step runs straight after it */
-  }
-  function ask(){ /* the terminal is read: what the program wrote of a line goes up as the prompt */
-    var pr=r.term;r.term='';
-    P.ask(pr,function(l){
+    RUN=r;
+    function step(){
       if(r.over)return;
-      if(l===P.INT){K.procs.forEach(function(x){K.psignal(x,2)});P.queue(step);return}
-      r.tin.push(l===null?null:bytesOf(String(l)+'\n'));
-      var w=r.wait.shift();
-      if(w){w.q.wake=null;w.q.waiting=null;give(w.q,w.buf,w.cnt,w.cb)}
-      P.queue(step);
-    },true,!(K.tty.flags&0o10));
+      if(r.intr){r.over=true;RUN=null;K.sync();return}
+      var t0=clock(),ran=0;
+      for(;;){
+        var any=false;
+        K.procs.slice().forEach(function(x){if(x.state==="run"&&!r.over){ran+=K.exec(x,20000);any=true}});
+        if(r.over)return;
+        if(!any){
+          var al=K.procs.filter(function(x){return x.alarm&&x.state!=='zombie'}).sort(function(a,b){return a.alarm-b.alarm})[0];
+          if(r.wait.length){ask();return}
+          if(al){var dt=Math.max(0,al.alarm-clock());al.alarm=0;P.queue(function(){return P.sleep(dt)});P.queue(function(){K.psignal(al,14);return step()});return}
+          if(K.procs.some(function(x){return x.state==='sleep'&&x.waiting==='pause'})){r.over=true;RUN=null;K.sync();P.status(0);return} /* paused for good */
+          finish();return;
+        }
+        if(clock()-t0>40||ran>150000)break; /* about 10 ms of the browser's time, then the page has its turn */
+      }
+      if(!r.piped&&r.term){P.say(Object.assign([r.term],{open:true}));r.term=''}
+      P.queue(function(){return P.sleep(4)});P.queue(step); /* the page has its turn first: a step queued from a step runs straight after it */
+    }
+    function ask(){ /* the terminal is read: what the program wrote of a line goes up as the prompt */
+      var pr=r.term;r.term='';
+      P.ask(pr,function(l){
+        if(r.over)return;
+        if(l===P.INT){K.procs.forEach(function(x){K.psignal(x,2)});P.queue(step);return}
+        r.tin.push(l===null?null:bytesOf(String(l)+'\n'));
+        var w=r.wait.shift();
+        if(w){w.q.wake=null;w.q.waiting=null;r.give(w.q,w.buf,w.cnt,w.cb)}
+        P.queue(step);
+      },true,!(K.tty.flags&0o10));
+    }
+    P.queue(step);
   }
-  P.queue(step);
 }
 /* ^C while it computes: SIGINT to every process of the terminal. One that catches or ignores it goes on (cc's own clean-up); if none does, all die */
 var I0=P.onInterrupt;

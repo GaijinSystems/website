@@ -635,7 +635,7 @@ function Kernel(host){
     var b=new Uint8Array(cnt);
     for(var i=0;i<cnt;i++){var a=(buf+i)&0xffff;if(!q.dmap[a>>6])return -EFAULT;b[i]=q.d[a]}
     if(f.nul)return cnt;
-    if(f.tty){K.out(q,b,f);return cnt}
+    if(f.tty){var oe=K.out(q,b,f);return oe<0?oe:cnt} /* oe: the host's pipe has no reader now (-EPIPE) */
     if(f.pipe)return pipeWrite(q,f.pipe,b,0,done);
     var ino=f.ino,end=f.off+cnt;
     if(end>1048576)return -EFBIG;
