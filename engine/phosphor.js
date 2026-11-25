@@ -696,6 +696,19 @@ function pause(ms){return queue(function(){return sleep(ms)})}
    only the command it reached, and the shell goes on with the next. KS: the ones running now, outermost first */
 var KS=[];
 function ksDead(k){for(;k;k=k.up)if(k.dead)return true;return false}
+var DEVAL=0; /* dash running eval's line: a command it cannot find is named as eval's (evalbltin's commandname) */
+function deadline(ms,fired){ /* in a step: what it queues from now on (the program timeout(1) starts) is ended after ms as a signal would end it:
+                                    a sleep or a read it is in ends, and the rest of its steps do not run; fired() then says what the status is.
+                                    Call what this returns once it is all queued. Not in a background job or a pipeline's own queue: there it runs on */
+  if(ASIDE||!inner)return function(){};
+  var end=ksOpen(),k=inner.ks,over=false,t=setTimeout(function(){
+    if(over)return;
+    k.dead=true;k.then=function(){fired()};
+    wakers.concat(FGP?FGP.wakers:[]).forEach(function(w){w()});
+    if(READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)OPEN=ln} /* what comes next goes on where the cursor was */
+  },ms);
+  return function(){queue(function(){over=true;clearTimeout(t)},2);end()};
+}
 function ksOpen(){ /* in a step: what it queues from now on is one command; call what this returns once it is all queued */
   if(ASIDE||!inner)return function(){};
   var k={up:inner.ks||null,dead:false,then:null};inner.ks=k;KS.push(k);
@@ -2069,7 +2082,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     },
     leave:function(st){if(!PH.bourne.canLeave())return false;bourne(false);STATUS=st;return true}, /* an su newer than this sh is left first */
     canLeave:function(){return !!(BSH.length&&BSH[BSH.length-1].tty&&!SUB&&!SCRIPTS&&!(RP&&RP.su&&RP.bsh>=BSH.length))}}, /* would leave() end a shell started at the terminal */
-  subshell:function(){return SUB>0},subExit:function(a){if(!SUBSH||SUB!==SUBSH)return false;STATUS=a[0]===undefined?PREV:(parseInt(a[0],10)||0)&255;LOOP='exit';return true}, /* exit in ( ): that process ends */forked:forked,pidNow:function(){var p=PIDNOW;PIDNOW=null;return p},source:function(){return SOURCE},vars:function(t){return unguard(varsIn(t))},unguard:unguard,moved:moved,
+  subshell:function(){return SUB>0},subExit:function(a){if(!SUBSH||SUB!==SUBSH)return false;STATUS=a[0]===undefined?PREV:(parseInt(a[0],10)||0)&255;LOOP='exit';return true}, /* exit in ( ): that process ends */forked:forked,deadline:deadline,inEval:function(d){DEVAL=Math.max(0,DEVAL+d)},pidNow:function(){var p=PIDNOW;PIDNOW=null;return p},source:function(){return SOURCE},vars:function(t){return unguard(varsIn(t))},unguard:unguard,moved:moved,
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
@@ -3077,7 +3090,7 @@ function runOne(s,words,src){
       CURRENT=name;
       try{f(args,s,words,typed)}catch(e){console.error(e);typeLine(name+': core dumped','err')} /* typed: as for the fallback, for a machine that takes the terminal's own commands as its lines (CMS) */
     }
-    else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+word+': not found':PROFILE.bash&&SCRLN&&SCRIPTS?bashAt()+word+': command not found':(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1 */
+    else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+(DEVAL?'eval: ':'')+word+': not found':PROFILE.bash&&SCRLN&&SCRIPTS?bashAt()+word+': command not found':(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1 */
   }finally{if(ARGV0)queue(function(){ARGV0=null},true)}
 }
 /* ---------- the shell: words, quotes, $variables, wildcards, pipes, redirection, && and || ---------- */
@@ -4299,6 +4312,7 @@ function pipeRaw(t,keep){ /* the same, as typed; keep: each with the | after it 
 function liveJobs(){return TABLE.filter(function(j){return !j.over})}
 function mine(){return TABLE.filter(function(j){return j.owner===SHID||j.owner===JOBSEE}).sort(function(a,b){return a.num-b.num})} /* this shell's jobs, and in bash's $( ) the shell's it was forked from */
 function control(){return PROFILE.bash||CSH} /* job control: jobs, fg, bg, %n, and a job that wants the terminal stops */
+function quietJobs(){return PROFILE.bash&&!CSH&&!DASH&&!!PH.monitorOff&&PH.monitorOff()} /* bash with set +m: no notices of how its jobs ended */
 function newJob(cmds,ids,o){ /* a job's entry in the table */
   var job={num:TABLE.reduce(function(m,j){return j.owner===SHID&&!j.kept?Math.max(m,j.num):m},0)+1,owner:SHID,
     pids:ids,cmds:cmds,state:'Running',code:0,sig:0,wd:ST.cwd,start:now(),wakers:[],resume:[],noted:true,born:RUNS,parent:ASIDE&&ASIDE.job||null,
@@ -4359,7 +4373,7 @@ function fgProc(item,run){ /* in a step: item {stages} or {text}, run() runs it 
     inner.race=new Promise(function(r){pr.detach=r});
     run();
   });
-  queue(function(){if(FGP===pr)FGP=null;pr.over=true;if(pr.job)suspended(pr.job);else if(PROFILE.bash&&!DASH&&forks(pr))jobNotes(function(j){return j.owner===0&&!j.noted&&j.over})},true); /* bash: a process it waited for in the
+  queue(function(){if(FGP===pr)FGP=null;pr.over=true;if(pr.job)suspended(pr.job);else if(PROFILE.bash&&!DASH&&forks(pr)){TABLE.filter(function(j){return j.owner===0&&j.quiet&&j.over}).forEach(drop);jobNotes(function(j){return j.owner===0&&!j.noted&&j.over})}},true); /* bash: a process it waited for in the
     foreground has ended, and its waitchld has found the jobs that ended meanwhile too: they are said now (a builtin forks nothing, and waits for nothing) */
 }
 function forks(pr){var w=procOf(pr).word;return w===''||/^\(/.test(w)||!!PH.builtin&&!PH.builtin(w)&&!/^\w+=/.test(w)} /* a pipeline, a ( ), or a program: not the shell's own command, nor x=1 */
@@ -4417,7 +4431,7 @@ function ended(job){ /* it has run to its end, or a signal ended it */
   job.wakers.slice().forEach(function(w){w()});
   resumeJob(job,false);
   var fg=job===FGJOB;
-  if(job.owner===0&&control()&&!fg){job.noted=false;if(CSH)current(job,'end')} /* said before the next prompt */
+  if(job.owner===0&&control()&&!fg){if(quietJobs())job.quiet=true;else{job.noted=false;if(CSH)current(job,'end')}} /* said before the next prompt; bash with set +m says nothing, and jobs still lists it */
   else if(job.owner===0&&!control()&&job.sig)V7NOTE.push(job); /* V7 sh: the next wait says which signal ended it */
   if(job.owner!==0){ /* a script's: kept for its wait, as many as fit */
     var old=TABLE.filter(function(j){return j.kept});

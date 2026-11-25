@@ -1279,6 +1279,17 @@ function shRun(a,raw){
 /* the shell's own: read, shift, break, continue and : */
 function builtin(names,run){P.command({names:names,noHelpFlag:true,run:run})}
 builtin([':'],function(){P.status(0)});
+/* bash's and dash's eval: its arguments, joined with spaces, read and run by this shell as a line of its own; with none, or only
+   empty ones, status 0 (eval.def, dash's evalcmd) */
+P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){
+  var line=words.slice(1).join(' ');
+  if(!/\S/.test(line)){P.status(0);return}
+  var d=P.bourne.dash()&&P.inEval;if(d)P.inEval(1);
+  if(/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(/.test(line)) /* a compound command or a $( ): read as the shell reads a line */
+    P.runScript(line.split('\n'),undefined,{name:P.inScript()?P.args()[0]:P.bourne.dash()?'sh':'bash'});
+  else P.exec(line);
+  if(d)P.queue(function(){P.inEval(-1)},true);
+}});
 /* V7's sh builtins (xec.c) that the other shells here have their own ways of doing or none of: umask, trap, times, exec, and newgrp,
    which sh hands to /bin/newgrp in its own place (SYSLOGIN): that one always ends by starting a new sh */
 function v7b(names,run,csh){P.command({names:names,noHelpFlag:true,enabled:function(p){return p.v7||p.bsd43},run:function(a,raw,words){ /* 4.3BSD's /bin/sh is V7's: these are its
