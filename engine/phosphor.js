@@ -2218,12 +2218,16 @@ if(OWNED&&OWNER!==ST.user)(function(){
    RMTMPFILES, Debian 13's tmpfs). Each change remembers what the file was at boot; when the site's own version of it
    has changed since, the change is dropped, so the author's update shows. A second name for a file is kept as a link to
    it, and a file moved keeps what its old place gave it (a story file still plays, a device is still one, and a file
-   whose text is made as it is read still makes it). Each machine keeps at most BUDGET characters, so the others and the
-   games still have room: what does not fit is left out, largest first, and the disk is said to be full once for it. */
+   whose text is made as it is read still makes it). Each machine keeps at most what budget() allows, so the others and
+   the games still have room: what does not fit is left out, largest first, and the disk is said to be full once for it. */
 if(ATTRS)(function mark(d){Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'){if(n!==d)mark(n)}else if(!n.dev)n.ro=true})})(ROOT); /* every file on the disk is read-only (ATTRIB +R) */
 var KEEP=PROFILE.persist!==false&&!(CAT&&CAT.saves==='own'),FKEY=(PH.machine||'terminal')+'/files'+(function(){
     var d=location.pathname.replace(/[^\/]*$/,'');return d==='/'?'':':'+d; /* sites sharing one host keep apart by their folder */
-  })(),BUDGET=393216,
+  })(),
+  ROOM=5242880,SPARE=1048576,MOST=2097152,LEAST=393216, /* in characters, keys and values: ROOM, what a site has in localStorage (Chromium's
+    5 MiB of characters, measured; where a browser gives less, the save that fails shows it); SPARE, what is always left of it for the settings, the games and the other
+    machines; MOST, what one machine's files may take (a file of a megabyte and more fits); LEAST, what they may take whatever the rest
+    takes, as much as ever before */
   BASE=null,LAST=null,OUT=new Set(),ORIG=new Map(),FIELDS=['type','owner','mode','bin','size','ro','hidden','user','del','group','store','prog'];
 WKEY=PROFILE.destroy?FKEY.replace('/files','/damage'):null;
 var PROGS=PROFILE.destroy?new Set(Object.keys(PATHS).filter(function(c){var n=find(PATHS[c]+'/'+c,true);return !!n&&n.type==='f'})):null; /* the programs with a file of their own at the start */
@@ -2273,10 +2277,30 @@ function ser(n,p,at){ /* at: where it is kept; anywhere else it is a link */
   if(n.type==='s')o.sym=n.sym; /* a symbolic link: what it names */
   if(n.type==='f'&&n.body!=null){
     if(typeof n.body==='function'&&src&&src.b===n.body)o.g=1; /* made as it is read: made again after a reload */
-    else if(o.o!==undefined&&src&&src.b===n.body)o.s=was(src); /* moved, its text as it came: kept by where it came from and what that was */
-    else{var B=body(n)||[];o.b=B.slice();if(B.open)o.open=true}
+    else if(o.o!==undefined&&src&&src.b===n.body&&typeof n.raw!=='string')o.s=was(src); /* moved, its text as it came: kept by where it came from and what that was */
+    else{
+      var R=typeof n.raw==='string',B=R?splitLines(n.raw):body(n)||[]; /* r: bytes a program wrote, which are read back as they are */
+      if(B.every(function(l){return typeof l==='string'&&l.indexOf('\n')<0}))o.x=packLines(B);else o.b=B.slice();
+      if(B.open)o.open=true;if(R)o.r=1;
+    }
   }
   return o;
+}
+function packLines(L){ /* a file's lines as one string, each with its newline: the characters JSON spells out in six (the control
+                          characters, newline among them) moved up to U+2400, the block that pictures them, so that a byte takes one
+                          character of the browser's room; U+2421 goes before any character of that block, itself included, that is
+                          in the text */
+  return L.map(function(l){return l+'\n'}).join('').replace(/[\u2400-\u241f\u2421]/g,'\u2421$&').replace(/[\x00-\x1f]/g,function(c){return String.fromCharCode(0x2400+c.charCodeAt(0))});
+}
+function unpackLines(s){ /* packLines undone: the lines, or null when it is not what packLines makes */
+  var t=s.replace(/\u2421([\s\S])|[\u2400-\u241f]/g,function(m,e){return e!==undefined?e:String.fromCharCode(m.charCodeAt(0)-0x2400)});
+  if(t!==''&&t.charAt(t.length-1)!=='\n')return null;
+  var L=t.split('\n');L.pop();return L;
+}
+function budget(){ /* what this machine's files may take: MOST, or less, so that SPARE is left after what everything else this site keeps takes */
+  var n=('phosphor-9/'+FKEY).length;
+  try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k!=='phosphor-9/'+FKEY)n+=k.length+(localStorage.getItem(k)||'').length}}catch(e){}
+  return Math.max(LEAST,Math.min(MOST,ROOM-SPARE-n));
 }
 function keepFiles(){ /* false when something more than before could not be kept: the disk is full */
   if(!KEEP||!BASE||WRECKED)return true;
@@ -2286,10 +2310,10 @@ function keepFiles(){ /* false when something more than before could not be kept
   var at=firsts(now);
   now.forEach(function(n,p){var a=BASE.get(p);if(!a||!same(a,n)){keep[p]=ser(n,p,at.get(n));if(a)keep[p].h=was(a);any=true}});
   BASE.forEach(function(a,p){if(!now.has(p)){gone[p]=was(a);any=true}});
-  var big=Object.keys(keep).filter(function(p){return keep[p].b||keep[p].sym}).map(function(p){return [p,JSON.stringify(keep[p]).length]})
-    .sort(function(x,y){return y[1]-x[1]}),out=[],size=JSON.stringify({v:1,keep:keep,gone:gone}).length,full=false;
+  var big=Object.keys(keep).filter(function(p){return keep[p].b||keep[p].x||keep[p].sym}).map(function(p){var w=WROTE.get(now.get(p));return [p,JSON.stringify(keep[p]).length,w?w.at:0]})
+    .sort(function(x,y){return y[1]-x[1]||y[2]-x[2]}),out=[],size=JSON.stringify({v:1,keep:keep,gone:gone}).length,full=false;
   function drop(limit){while(big.length&&size>limit){var x=big.shift();delete keep[x[0]];out.push(x[0]);size-=x[1]+x[0].length+4}}
-  drop(BUDGET); /* the largest files first, until the rest fits */
+  if(size>LEAST)drop(budget()); /* the largest files first (of two the same size, the one written last), until the rest fits */
   for(;;){
     var v=any?{v:1,keep:keep,gone:gone}:null;
     if(PH.save(FKEY,v))break;
@@ -2325,8 +2349,10 @@ function okLine(l){ /* a line as the engine makes them: text, or text and a clas
   var o=l[2];
   return !!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).join()==='href'&&typeof o.href==='string'&&/^(https?:\/\/|mailto:)\S+$/i.test(o.href);
 }
-function okEntry(e){
+function okEntry(e){ /* a file's text kept packed (x) is unpacked into b here, as older saves have it */
   if(!e||typeof e!=='object'||Array.isArray(e))return false;
+  if(e.x!==undefined){if(typeof e.x!=='string'||e.b!==undefined||!(e.b=unpackLines(e.x)))return false;delete e.x}
+  if(e.r!==undefined&&(e.r!==1||e.t!=='f'||e.b===undefined))return false;
   if(e.h!==undefined&&!Number.isInteger(e.h))return false;
   if(e.t==='l')return typeof e.to==='string';
   if(e.t==='s'&&(typeof e.sym!=='string'||!e.sym||e.sym.length>4095||e.o!==undefined))return false;
@@ -2380,6 +2406,7 @@ function restoreFiles(){
     if(typeof n.owner!=='string')n.owner=OWNER;
     if(e.t==='s')n.sym=e.sym;
     if(e.t==='f'){n.body=e.g||e.s!==undefined?src.b:e.b?e.b.slice():null;if(n.body&&e.open)n.body.open=true} /* the very text it came with: still kept by origin */
+    if(e.b){if(e.r)n.raw=joinLines(n.body);else delete n.raw} /* bytes, as they were written */
   });
   links.forEach(function(p){ /* a second name, once what it names is back */
     var to=keep[p].to,t=good(to)?find(to,true):null,d=folder(p),a=BASE.get(p); /* what it names, even where the site's own version now stands */
