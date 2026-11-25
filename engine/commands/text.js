@@ -1670,7 +1670,7 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
   var r=a.slice(),sv=P.profile.irix&&P.bourne.sh();
   if(r[0].charAt(0)==='-'){
     var f=r.shift();
-    if(!(f==='--'&&!oldSh())&&/[^xnvtsierku]/.test(f.slice(1))){shErr(f+': bad option(s)');return} /* -- ends the flags on System V's sh */
+    if(!(f==='--'&&!oldSh())&&/[^xnvtsierku]/.test(f.slice(1))){if(P.bourne.v7sh())P.xtrace(false);shErr(f+': bad option(s)');return} /* -- ends the flags on System V's sh. V7's and 4.3BSD's options() clear -x and -v before they look at the letters, so a bad one leaves them off (real 4.3BSD: set -x, then set -z a: "+ set -z a ", "-z: bad option(s)", and the next command is not traced) */
     if(P.bourne.v7sh())P.xtrace(/x/.test(f)); /* V7's options(): any set -flags clears -x and -v first, then sets those given (set +x is $1) */
     else if(sv&&f==='-')P.xtrace(false);else if(sv&&/x/.test(f))P.xtrace(true); /* SVR3's args.c options(): set - turns -x and -v off, -x sets it, and the others stay */
   }

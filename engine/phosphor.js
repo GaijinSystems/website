@@ -1454,17 +1454,14 @@ function norm(p){ /* absolute path; handles ~, . and .. */
 }
 function pathOf(n){var s=[];while(n!==ROOT){s.unshift(n.name);n=n.parent}return '/'+s.join('/')}
 function find(p,exact,locks,nofollow,hops){ /* node or null; nobody gets through a locked folder, nor one whose mode keeps them from searching it.
-                           exact (for building the tree): full names only, locks ignored, unless locks. A symbolic link on the way is
+                           exact (for building the tree): locks ignored, unless locks. A name is only that name: cat photo01 does not
+                           find photo01.pic (the machines with default extensions, DOS, CP/M, VMS, TOPS-20, add them themselves). A symbolic link on the way is
                            followed (namei), from the folder it is in; the last name's too, unless nofollow (lstat). Too many: ELOOP */
   if(p===''&&PH.debian)return null; /* Linux: an empty name is no file at all (ENOENT); elsewhere it stays the directory one is in */
   var s=parts(norm(p)),n=ROOT;
   for(var i=0;i<s.length;i++){
     if(n.type!=='d'||((n.prot||!may(n,'x'))&&(!exact||locks)))return null;
     var k=has(n.kids,s[i])?n.kids[s[i]]:null;
-    if(!k&&!exact&&i===s.length-1){ /* cat photo01 finds photo01.pic */
-      var like=Object.keys(n.kids).sort().filter(function(x){return x.charAt(0)!=='.'&&x.split('.')[0]===s[i]})[0];
-      if(like!==undefined)k=n.kids[like];
-    }
     if(!k)return null;
     if(k.type==='s'&&(i<s.length-1||!nofollow)){
       if((hops||0)>=(PROFILE.bash?40:8))return null; /* Linux's MAXSYMLINKS 40, 4.3BSD's 8 */
@@ -2459,8 +2456,11 @@ function unaliased(seg,run){ /* seg's aliases expanded, and run(x) for each comm
   segs.forEach(function(x){if(x.trim())run(x)});
   if(used.length)queue(function(){used.forEach(function(k){if(!--ABUSY[k])delete ABUSY[k]})},2);
 }
+function aliasing(){return !!PROFILE.bash||CSH} /* the shell reading has aliases: csh, bash and dash do; the Bourne shell (V7, 4.3BSD's and IRIX's sh), DOS, CP/M,
+                                                 TOPS-20, CMS, VMS, Multics (its abbrev is its own command processor) and the BASICs have none: their site aliases wait for one that has */
 function aliasOf(cmd){
   var parts=cmd.trim().split(/\s+/),low=parts.map(PROFILE.fold),best=null;
+  if(!aliasing())return cmd.trim();
   PH.aliases.forEach(function(x){
     if(x.from.length>low.length||ABUSY[x.from.join(' ')])return;
     for(var i=0;i<x.from.length;i++)if(x.from[i]!==low[i])return;
@@ -4203,8 +4203,11 @@ function pipeStatus(codes,own){ /* the status a pipeline leaves, from each comma
                                    first, then the others in turn (simh: (exit 3) | (exit 5) gives 5, (exit 5) | (exit 3) | true 5, false | true 1).
                                    IRIX's System V sh (await): the first that is not 0 as they ended, up to the last. csh (pjwait): the
                                    last that is not 0, in the pipeline's order; a builtin of its own as the last command (own), run by the
-                                   shell itself, leaves its own (4.3BSD: false | echo x gives 0) */
+                                   shell itself, leaves its own (4.3BSD: false | echo x gives 0). bash's and
+                                   Debian dash's set -o pipefail (PH.pipefail): the last that is not 0, or 0 (trixie's bash 5.2.37 and dash
+                                   0.5.12-12: (exit 3) | (exit 5) | true gives 5, ! false | true 0) */
   var n=codes.length,rc=0,k;
+  if(PROFILE.bash&&!CSH&&PH.pipefail&&PH.pipefail()){for(k=n-1;k>=0;k--)if(codes[k])return codes[k];return 0}
   if(PROFILE.bash||PROFILE.dos||PROFILE.noUnix||own)return codes[n-1];
   if(CSH){for(k=0;k<n;k++)if(codes[k])rc=codes[k];return rc}
   if(!SV&&codes[n-1])return codes[n-1];
@@ -6353,7 +6356,7 @@ function complete(){
   if(!q&&(!pre.trim()||/[;|&]\s*$/.test(pre))&&k<0){ /* a command: what has a program file, what help lists, and the aliases */
     var C={};
     Object.keys(PATHS).concat(HELP.map(function(h){return h[0]})).forEach(function(n){if(has(CMDS,n))C[n]=1});
-    PH.aliases.forEach(function(a){C[a.from[0]]=1});
+    if(aliasing())PH.aliases.forEach(function(a){C[a.from[0]]=1});
     L=Object.keys(C).filter(function(n){return n.indexOf(w)===0}).sort().map(function(n){return [n,' ']});
   }else{
     if(k>=0){dir=w.slice(0,k+1);base=w.slice(k+1)}
@@ -6473,11 +6476,10 @@ function filec(list){
 }
 function intEcho(open){ /* the tty's ^C for a running command (bash, dash), where the terminal's cursor is: after a whole line, at the start of the next.
                            open: the shell goes on, and what comes next goes on in that line */
-  if(PH.echoCtl&&!PH.echoCtl())return;
   var ln=cursor.parentNode;if(!ln)return;
   var typing=GL.n>0&&ln===out.lastElementChild&&ln.opening;
   if(!(OPEN&&OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
-  atCursor('^C');if(open&&ln===out.lastElementChild&&!typing)OPEN=JOIN=ln;
+  atCursor(PH.echoCtl&&!PH.echoCtl()?'':'^C');if(open&&ln===out.lastElementChild&&!typing)OPEN=JOIN=ln; /* -echoctl (Linux): the tty echoes the ^C character itself, which shows nothing, so the shell's newline after it leaves the line blank */
 }
 function intDrop(){ /* dash reading its line: the tty echoes ^C and throws away what was typed, and the read goes on in the same line */
   if(bufNode&&bufNode.parentNode)bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()+(PH.echoCtl&&!PH.echoCtl()?'':'^C')),bufNode);
