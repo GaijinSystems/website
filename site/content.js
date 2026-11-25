@@ -36,9 +36,4 @@ to reach the operator, write to:
 {email} -> mailto:{email}
 ~
 
-== aliases ==
-cl = clear
-cll = clear ; ls -l
-ll = ls -l
-
 `);
