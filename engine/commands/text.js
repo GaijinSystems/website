@@ -1623,11 +1623,13 @@ function shRun(a,raw){
   if(P.profile.bash&&!dash())while(a.length>1&&/^--./.test(a[0])&&BASHLONG.indexOf(a[0].slice(2))>=0&&!/^--(help|version)$/.test(a[0]))a=a.slice(/^--(rcfile|init-file)$/.test(a[0])?2:1); /* bash --norc -c ...: its long options, which change nothing here */
   if(!a.length&&P.stdin()){P.runScript(P.stdin().splice(0),undefined,undefined,'main');return} /* echo ls | sh: the commands come in on its standard input */
   if(!a.length){P.typeLine('usage: '+P.man.sh.syn);return}
+  if(P.profile.bash&&a.length===1&&/^-[xvenu]*i[xvenu]*$/.test(a[0])&&P.stdin()){if(/x/.test(a[0]))P.xtrace(true);P.feedTyped(P.stdin().splice(0));return} /* sh -i <<E, bash -i < file: read as typed */
   var fl='';
-  while(a.length>1&&/^-[xvenuc]+$/.test(a[0])&&(P.profile.bash||!fl)){fl+=a[0].slice(1);a=a.slice(1)} /* sh -x file, sh -xc 'cmd': the flags as set takes
+  while(a.length>1&&(P.profile.bash?/^-[xvenuci]+$/:/^-[xvenuc]+$/).test(a[0])&&(P.profile.bash||!fl)){fl+=a[0].slice(1);a=a.slice(1)} /* sh -x file, sh -xc 'cmd': the flags as set takes
      them; -x traces the commands it runs. V7's and System V's options() read only the first word (sh -x -c cmd runs a file -c, as V7 under simh shows), dash and bash all of them,
      after -c too (sh -c -x 'cmd': the string is the first word that is not an option) */
   if(/x/.test(fl))P.xtrace(true);
+  if(/u/.test(fl)&&P.profile.bash&&P.nounset)P.nounset(true); /* bash -u, dash -u: set -u in the shell it starts (real trixie: bash -u -c 'echo $zz') */
   if(/c/.test(fl))a=['-c'].concat(a);
   if(!P.profile.bash)P.shFlags({u:/u/.test(fl),d:'xnvtierku'.split('').filter(function(f){return fl.indexOf(f)>=0}).join(''),s:/c/.test(fl)&&a.length<3}); /* the Bourne shell's -u, its $- as options()
      first makes it, and its s flag: a -c string with no arguments after it (main.c: dolc<2), not a file */
@@ -1842,6 +1844,7 @@ builtin(['shift'],function(a){
   if(m>have){shErr('cannot shift');return}
   A.splice(1,m);P.status(0);
 });
+function pathRead(N){if(P.profile.bash&&N.indexOf('PATH')>=0&&P.pathAssigned)P.pathAssigned()} /* bash's read PATH empties the hash table, as any assignment to PATH (real trixie bash 5.2.37) */
 builtin(['read'],function(a,raw,words){
   var N=words.slice(1),S=P.stdin(),bash=P.profile.bash,o={},ID=/^[A-Za-z_]\w*$/;
   if(bash){ /* bash's options: -r keeps backslashes, -p its prompt (at the terminal), -s does not echo; the rest are taken and set aside */
@@ -1880,7 +1883,7 @@ builtin(['read'],function(a,raw,words){
       }
       if(cut)eof=true;
     }
-    if(eof&&!C.length){N.forEach(function(k){if(ID.test(k))P.env[k]=''});if(bash&&!N.length)P.env.REPLY='';P.status(1);return} /* end of input: each name is set to nothing (V7's readvar, bash's read) */
+    if(eof&&!C.length){N.forEach(function(k){if(ID.test(k))P.env[k]=''});if(bash&&!N.length)P.env.REPLY='';pathRead(N);P.status(1);return} /* end of input: each name is set to nothing (V7's readvar, bash's read) */
     var all=C.map(function(x){return x.c}).join('');
     if(bash&&!N.length){P.env.REPLY=all;P.status(eof?1:0);return} /* no name: the line as it is, in REPLY */
     for(var i=0;i<N.length;i++)if(!ID.test(N[i])){notId(N[i]);return}
@@ -1912,7 +1915,7 @@ builtin(['read'],function(a,raw,words){
         else V[n]+=C[j].c;
       }
     }
-    N.forEach(function(k,i){P.env[k]=V[i]});
+    N.forEach(function(k,i){P.env[k]=V[i]});pathRead(N);
     P.status(eof?1:0);
   }
 });
