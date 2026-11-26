@@ -143,6 +143,102 @@ P.command({names:['ifconfig'],path:'/etc',
     P.say([L[at],L[at+1]||'']);
   }});
 
+/* Debian's ping is iputils 20240905's (trixie): glibc's getopt, the destination its last operand, looked up in /etc/hosts (the resolver's
+   servers never answer, and no route out is there, as for the machine's other tools), one echo a second (-i) until -c's count or -w's
+   deadline, or until ^C, which it catches to print its statistics. The page's own server answers as on the other machines, with real
+   round trips; the address shown for it is its name (the page cannot learn the address) */
+var PINGUSE=["", "Usage", "  ping [options] <destination>", "", "Options:", "  <destination>      DNS name or IP address", "  -3                 RTT precision (do not round up the result time)", "  -a                 use audible ping", "  -A                 use adaptive ping", "  -B                 sticky source address", "  -c <count>         stop after <count> replies", "  -C                 call connect() syscall on socket creation", "  -D                 print timestamps", "  -d                 use SO_DEBUG socket option", "  -e <identifier>    define identifier for ping session, default is random for", "                     SOCK_RAW and kernel defined for SOCK_DGRAM", "                     Imply using SOCK_RAW (for IPv4 only for identifier 0)", "  -f                 flood ping", "  -h                 print help and exit", "  -H                 force reverse DNS name resolution (useful for numeric", "                     destinations or for -f), override -n", "  -I <interface>     either interface name or address", "  -i <interval>      seconds between sending each packet", "  -L                 suppress loopback of multicast packets", "  -l <preload>       send <preload> number of packages while waiting replies", "  -m <mark>          tag the packets going out", "  -M <pmtud opt>     define path MTU discovery, can be one of <do|dont|want|probe>", "  -n                 no reverse DNS name resolution, override -H", "  -O                 report outstanding replies", "  -p <pattern>       contents of padding byte", "  -q                 quiet output", "  -Q <tclass>        use quality of service <tclass> bits", "  -s <size>          use <size> as number of data bytes to be sent", "  -S <size>          use <size> as SO_SNDBUF socket option value", "  -t <ttl>           define time to live", "  -U                 print user-to-user latency", "  -v                 verbose output", "  -V                 print version and exit", "  -w <deadline>      reply wait <deadline> in seconds", "  -W <timeout>       time to wait for response", "", "IPv4 options:", "  -4                 use IPv4", "  -b                 allow pinging broadcast", "  -R                 record route", "  -T <timestamp>     define timestamp, can be one of <tsonly|tsandaddr|tsprespec>", "", "IPv6 options:", "  -6                 use IPv6", "  -F <flowlabel>     define flow label, default is random", "  -N <nodeinfo opt>  use IPv6 node info query, try <help> as argument", "", "For more details see ping(8)."];
+function iputils(a){
+  var c=0,iv=1,sz=56,quiet=false,num=false,fam=0,dl=0,stamp=false,ops=[],S='46?aAbBc:CdDe:fF:hHi:I:l:Lm:M:nN:Op:qQ:rRs:S:t:T:UvVw:W:3',i,j;
+  function use(m){if(m)P.typeLine('ping: '+m,'err');PINGUSE.forEach(function(l){P.typeLine(l,'err')});P.queue(function(){P.status(2)})} /* usage(): on standard error, status 2 */
+  function die(m,st){P.typeLine('ping: '+m,'err');P.queue(function(){P.status(st)})}
+  function count(x,lo,hi,what){ /* strtol_or_err's way */
+    if(!/^\s*[-+]?\d+$/.test(x)){die(what+": '"+x+"'",1);return null}
+    var v=+x;if(v<lo||v>hi){die(what+": '"+x+"': out of range: "+lo+' <= value <= '+(hi===Infinity?'9223372036854775807':hi),1);return null}return v}
+  for(i=0;i<a.length;i++){var x=a[i];
+    if(x==='--'){ops=ops.concat(a.slice(i+1));break}
+    if(x.charAt(0)!=='-'||x==='-'){ops.push(x);continue}
+    for(j=1;j<x.length;j++){var ch=x.charAt(j),k=ch===':'?-1:S.indexOf(ch),v=null;
+      if(k<0||ch==='?'){use("invalid option -- '"+ch+"'");return}
+      if(S.charAt(k+1)===':'){v=j+1<x.length?x.slice(j+1):a[++i];if(v===undefined){use("option requires an argument -- '"+ch+"'");return}}
+      if(ch==='c'){if((c=count(v,1,Infinity,'invalid argument'))===null)return}
+      else if(ch==='s'){if((sz=count(v,0,65507,'invalid -s value'))===null)return}
+      else if(ch==='w'){if((dl=count(v,0,2147483647,'invalid argument'))===null)return}
+      else if(ch==='i'){var m=/^\s*[-+]?(\d+\.?\d*|\.\d+)?/.exec(v);iv=parseFloat(m[0])||0;
+        if(m[0].length<v.length){P.typeLine('ping: option argument contains garbage: '+v.slice(m[0].length),'err');P.typeLine('ping: this will become fatal error in the future','err')}}
+      else if(ch==='q')quiet=true;else if(ch==='n')num=true;else if(ch==='4')fam=4;else if(ch==='6')fam=6;else if(ch==='D')stamp=true;
+      else if(ch==='h'){use();return}
+      else if(ch==='V'){P.typeLine('ping from iputils 20240905');P.typeLine('libcap: yes, IDN: yes, NLS: no, error.h: yes, getrandom(): yes, __fpending(): yes');return}
+      if(v!==null)break;
+    }
+  }
+  if(!ops.length){die('usage error: Destination address required',2);return}
+  var h=ops[ops.length-1],hosts=(P.text(P.find('/etc/hosts'))||[]).map(function(l){return String(l).replace(/#.*/,'').trim().split(/\s+/)}).filter(function(r){return r.length>1}),
+      SITE=P.st.site,site=!!SITE&&(h.toLowerCase()===SITE||h.toLowerCase()==='www.'+SITE||'www.'+h.toLowerCase()===SITE),addr=null,v6=false,numeric=false,D=P.debian||{};
+  function aton(s){ /* inet_aton: 1 to 4 numbers, the last filling the rest */
+    var p=s.split('.'),n=p.map(Number),max=[4294967295,16777215,65535,255][p.length-1];
+    if(p.length>4||n.some(function(x,k){return k<p.length-1&&x>255})||n[p.length-1]>max)return null;
+    var v=0;for(var k=0;k<p.length-1;k++)v=v*256+n[k];v=v*Math.pow(256,4-p.length+1)+n[p.length-1];
+    return [v>>>24,v>>>16&255,v>>>8&255,v&255].join('.')}
+  if(/^\d+(\.\d+){0,3}$/.test(h)&&(addr=aton(h))){numeric=true;if(addr==='0.0.0.0')addr='127.0.0.1'}
+  else if(/:/.test(h)&&/^[0-9a-f:.]+$/i.test(h)){numeric=true;v6=true;addr=h.toLowerCase()}
+  else if(site){addr=h}
+  else{var hit=hosts.filter(function(r){return r.slice(1).some(function(n){return n.toLowerCase()===h.toLowerCase()})}).map(function(r){return r[0]});
+    if(fam)hit=hit.filter(function(x){return /:/.test(x)===(fam===6)});
+    hit.sort(function(x,y){return (/:/.test(y)?1:0)-(/:/.test(x)?1:0)}); /* a loopback name's ::1 first, as getaddrinfo orders them */
+    if(!hit.length){die(h+': '+(h===''?'Name or service not known':'Temporary failure in name resolution'),2);return}
+    addr=hit[0];v6=/:/.test(addr)}
+  if(numeric&&fam&&(fam===6)!==v6){die(h+': Address family for hostname not supported',2);return}
+  var loop=v6?addr==='::1'||addr===D.ip6:/^127\./.test(addr)||addr===D.ip4;
+  if(!loop&&!site){die('connect: Network is unreachable',2);return}
+  var from=num||numeric||site?addr:(function(){var r=hosts.filter(function(r){return r[0]===addr})[0];return (r?r[1]:addr)+' ('+addr+')'})();
+  P.typeLine('PING '+h+' ('+addr+') '+(v6?sz+' data bytes':sz+'('+(sz+28)+') bytes of data.'));
+  if(iv<0.002){die('cannot flood, minimal interval for user must be >= 2 ms, use -i 0.002 (or higher)',2);return}
+  var tx=0,rx=0,T=[],t0=null,last=0,stop=false,live=true,wake=null,I0=P.onInterrupt;
+  P.onInterrupt=function(t){ /* ^C: SIGINT, which ping catches: it stops sending and prints its statistics */
+    if(live&&!t&&!stop&&!P.atPrompt()){stop=true;if(wake)wake();return {take:true,fresh:true}} /* the tty's ^C at the start of a line, which ping's newline ends */
+    return I0?I0.apply(this,arguments):null};
+  function fmt(us){us=Math.round(us);return us>=99950?String(Math.floor((us+500)/1000)):us>=9995?(Math.floor((us+50)/100)/10).toFixed(1):us>=1000?(Math.floor((us+5)/10)/100).toFixed(2):(us/1000).toFixed(3)} /* the reply's time: fewer decimals the longer it took */
+  function ms3(us){return (Math.floor(us)/1000).toFixed(3)}
+  function one(seq){
+    P.queue(function(){
+      if(stop)return;
+      var t=performance.now();if(t0===null)t0=t;tx++;
+      if(!site){T[seq]=Math.round(15+Math.random()*85);rx++;last=t;return} /* the loopback: 15 to 100 microseconds */
+      var ac=new AbortController(),timer=setTimeout(function(){ac.abort()},2000);
+      return fetch(location.origin+location.pathname+'?ping='+Date.now()+'-'+seq,{method:'HEAD',cache:'no-store',signal:ac.signal})
+        .then(function(){T[seq]=(performance.now()-t)*1000;rx++;last=performance.now()},function(){})
+        .then(function(){clearTimeout(timer)});
+    });
+    P.queue(function(){
+      if(T[seq]==null||quiet)return;
+      var d=new Date();
+      P.typeLine((stamp?'['+(d.getTime()/1000).toFixed(6)+'] ':'')+(sz+8)+' bytes from '+from+': icmp_seq='+seq+' ttl=64'+(sz>=16?' time='+fmt(T[seq])+' ms':''));
+    });
+    P.queue(function(){
+      if(stop||c&&tx>=c||P.statusNow()===141)return;
+      var left=dl?dl*1000-(performance.now()-t0):Infinity;
+      if(left<=0){stop=true;return}
+      return new Promise(function(r){var tm=setTimeout(r,Math.min(iv*1000,left));wake=function(){clearTimeout(tm);r()}}).then(function(){wake=null;if(dl&&performance.now()-t0>=dl*1000)stop=true});
+    });
+    P.queue(function(){if(!stop&&!(c&&tx>=c)&&P.statusNow()!==141)one(seq+1)});
+  }
+  one(1);
+  P.queue(function(){
+    live=false;if(P.onInterrupt!==I0)P.onInterrupt=I0;
+    if(P.statusNow()===141)return;
+    var R=T.filter(function(x){return x!=null}),loss=tx?Number((100*(tx-rx)/tx).toPrecision(6)):0;
+    P.typeLine('');
+    P.typeLine('--- '+h+' ping statistics ---');
+    P.typeLine(tx+' packets transmitted, '+rx+' received, '+loss+'% packet loss, time '+(rx&&t0!==null?Math.round(last-t0):0)+'ms');
+    if(rx&&sz>=16){var mn=Math.min.apply(null,R),mx=Math.max.apply(null,R),av=R.reduce(function(s,x){return s+x},0)/R.length,
+      md=Math.sqrt(Math.max(0,R.reduce(function(s,x){return s+x*x},0)/R.length-av*av));
+      P.typeLine('rtt min/avg/max/mdev = '+ms3(mn)+'/'+ms3(av)+'/'+ms3(mx)+'/'+ms3(md)+' ms')}
+    else P.typeLine('');
+    P.status(!rx||dl&&c&&rx<c?1:0);
+  });
+  P.queue(function(){live=false;if(P.onInterrupt!==I0&&!stop)P.onInterrupt=I0},true); /* ended some other way (kill): the ^C goes back to what had it */
+}
 /* ping: localhost answers instantly (fake). The page's own server answers for real: each "packet"
    is a HEAD request for this page, so the times are genuine round trips. Nothing else is reachable.
    Switch it off with "commands: -ping" in site/config.js if you would rather it made no requests. */
@@ -155,6 +251,7 @@ P.command({names:['ping'],path:'/etc',
     'localhost answers at once. one other host answers as well: the server this terminal came from. those times are real round trips across your own network.'],bugs:[
     'every other host is unknown. it is {year}.']},
   run:function(a){
+    if(P.debian){iputils(a);return}
     a=a.map(function(x){return x.toLowerCase()}); /* host names never cared about case */
     var c=4,h=null,i,SITE=P.st.site,HOST=P.st.hostname,pos=0;
     for(i=0;i<a.length;i++){ /* ping host [data size] [npackets] */

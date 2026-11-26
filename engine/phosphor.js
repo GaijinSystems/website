@@ -2047,7 +2047,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   ownEnv:function(on){var was=OWNENV;OWNENV=on;return was},envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
   piped:function(){return !!SINK},errTty:function(){return !ERRSINK||ERRSINK===GLASS},strLines:strLines, /* whether the command's error output goes to the terminal (not 2>file, nor 2>&1 into a pipe or file) */
   pipeNext:pipeNext,pipeHold:pipeHold,pipeHeld:pipeHeld,pipeGroup:pipeGroup,pipeGone:function(){return !!(SINK&&SINK.broke)},traps:function(){return TRAPS},trapRun:trapRun,trapExit:trapExit,
-  exitTrap:function(then){var x=PROFILE.bash&&TRAPS[0];if(!x)return false;delete TRAPS[0];queue(function(){trapRun(x)});queue(then);return true}, /* bash's and dash's EXIT trap, as the shell at the terminal ends: true if there was one, and then() after it */bre:bre,safeRe:safeRe,INT:INT,xtrace:function(on){if(on!==undefined)XT=!!on;return XT},
+  exitTrap:function(then){var x=PROFILE.bash&&TRAPS[0];if(!x)return false;delete TRAPS[0];queue(function(){trapRun(x,undefined,undefined,'exit trap')});queue(then);return true}, /* bash's and dash's EXIT trap, as the shell at the terminal ends: true if there was one, and then() after it */bre:bre,safeRe:safeRe,INT:INT,xtrace:function(on){if(on!==undefined)XT=!!on;return XT},
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,zeroDev:zeroDev,zeroFlow:zeroFlow,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,lines:splitLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
   prefixed:function(next){if(next){PFXNEXT=Object.create(null);next.forEach(function(k){PFXNEXT[k]=true})}return PFXNOW?Object.keys(PFXNOW):[]}, /* the names a NAME=value before this command set for it alone; next: those of the command it runs in its place */
   lastArg:function(v){if(v!==undefined)BLAST=String(v);return BLAST}, /* bash's $_, which a bash -c starts with and leaves behind */
@@ -2058,7 +2058,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     if(on!==undefined){TELE.on=!!on;ttGetty();TELE.free=0;PH.save('teletype',on?true:null)}
     return TELE.on;
   },
-  env:ENV,runScript:runScript,child:child,sub:subLine,keep:keep,exec:function(line,own){if(own){var b=PROFILE.bash&&!DASH;if(b)XLVL++;execLine(line);if(b)queue(function(){XLVL--},true);return}var x;queue(function(){x=XT;XT=false});execLine(line);queue(function(){XT=x},true)}, /* a program's command line (env, bash -c): no -x, which belongs to the shell that ran the program. own: a line this shell runs itself (eval), traced under -x, one PS4 level deeper in bash */v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
+  env:ENV,runScript:runScript,keywordAlone:kwAlone,child:child,sub:subLine,keep:keep,exec:function(line,own){if(own){var b=PROFILE.bash&&!DASH;if(b)XLVL++;execLine(line);if(b)queue(function(){XLVL--},true);return}var x;queue(function(){x=XT;XT=false});execLine(line);queue(function(){XT=x},true)}, /* a program's command line (env, bash -c): no -x, which belongs to the shell that ran the program. own: a line this shell runs itself (eval), traced under -x, one PS4 level deeper in bash */v7:V7M||B43?V7:null,newMode:newMode,umask:function(m){if(m!==undefined)V7.umask=m;return V7.umask},isRoot:isRoot,statusNow:function(){return STATUS},links:links,
   fn:{ /* the shell's functions, for bash's and dash's type, command, declare, unset, export, local and set */
     has:function(n){return !CSH&&has(fnTab(),n)},names:function(){return Object.keys(fnTab()).sort()},
     text:function(n){return SV?fnShown(n,fnTab()[n]).slice(1):fnText(n)}, /* bash's way of printing it (declare -f, type, set); System V's printnam */
@@ -2897,7 +2897,7 @@ function runAs(sh,fn){ /* a shell of its own: without the -x of the one that sta
   shAs(sh,fn);queue(function(){XT=x},true);
   if(PROFILE.bash){trapExit(true);queue(function(){TRAPSTK.pop();TRAPS=t},true)}
 }
-function trapExit(proc){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;var at=SCRLN;if(proc){SCRIPTS++;SCRLN=SCREND}trapRun(x,'exit');if(proc)queue(function(){SCRIPTS--;SCRLN=at;if(LOOP==='exit')LOOP=null},true)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too); an exit in it ends only that shell, with its status.
+function trapExit(proc){if(PROFILE.bash)queue(function(){var x=!TRAPS.sub&&TRAPS[0];if(x){delete TRAPS[0];inner.ks=null;LOOP=null;var at=SCRLN;if(proc){SCRIPTS++;SCRLN=SCREND}trapRun(x,'exit',undefined,'exit trap');if(proc)queue(function(){SCRIPTS--;SCRLN=at;if(LOOP==='exit')LOOP=null},true)}},true)} /* bash's and dash's EXIT trap, as the shell ends (by a signal too); an exit in it ends only that shell, with its status.
    proc: a shell process of its own (runAs), whose script has ended: the trap still runs in it, not in the shell that started it */
 function shAs(sh,fn){ /* fn() with the grammar of sh ('sh' or 'csh'; on Debian 'sh' or 'bash') on a machine with both, back as it was once what it queued is done */
   if(PROFILE.bash&&PH.bourne.on){
@@ -2968,13 +2968,14 @@ function intTrap(){ /* what the shell reading now does with SIGINT: undefined (d
   var t=TRAPS[2];return TRAPS.sub&&t?undefined:t;
 }
 var TRAPST=[]; /* the $? each running trap started with, and the shell it runs in: a bare exit in a trap exits with it (bash's and dash's exit) */
-function trapRun(cmd,keep,here){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
+function kwAlone(s){return /(^|[;&|]\s*)(fi|then|else|elif|do|done|esac)(?=[\s;&|)<>]|$)/.test(s)} /* a reserved word where a command starts: a syntax error once the line is read as the shell reads one */
+function trapRun(cmd,keep,here,what){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
                                $? as it was, after it (keep: false, what the command leaves; 'exit', what an exit in it gave). Its errors count its own
                                lines from 1, as a string the shell evaluates (bash: "bash: line 1:", dash: "dash: 1:"); here: bash's DEBUG and ERR traps,
                                which say the line of the script they ran at */
   var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH,at=SCRLN,dat=DAT;TRAPRUN++;if(b)XLVL++;TRAPST.push({st:st,sh:SHID});
   if(!here){if(SCRLN)SCRLN={name:SCRLN.name,ln:1,c:SCRLN.c};if(DASH)DAT=1}
-  if(!here&&cmd.indexOf('\n')>=0)runScript(strLines(cmd),undefined,{name:SCRLN&&SCRIPTS?SCRLN.name:DASH?'sh':'bash'}); /* one over lines: read as a script is, "bash: line 2:" */
+  if(!here&&(cmd.indexOf('\n')>=0||kwAlone(cmd))){var tn=SCRLN&&SCRIPTS?SCRLN.name:DASH?'sh':'bash';runScript(strLines(cmd),undefined,b?{name:tn,syn:tn+': '+(what||'trap')}:{name:tn})} /* one over lines, or a reserved word where a command starts (trap fi EXIT): read as a script is, "bash: line 2:"; its syntax errors "bash: exit trap: line 1:" (parse_and_execute's name for it) */
   else execLine(cmd);
   queue(function(){TRAPRUN--;TRAPST.pop();if(!here){SCRLN=at;DAT=dat}if(b)XLVL--;if(keep!==false&&!(keep==='exit'&&LOOP==='exit')){STATUS=st;SIGLIVE=sl}},true);
 }
@@ -3049,16 +3050,18 @@ function argsBig(name,words,word){ /* a program whose arguments do not fit exec'
                                      stack's quarter): bash "bash: /usr/bin/ls: Argument list too long", dash "dash: 1: ls: ...", 126. V7's exece (sys1.c): NCARGS (5120) bytes,
                                      NULs and all, or more; IRIX 4's ARG_MAX (limits.h) 5120 likewise: sh's execs (service.c) failed(p, arglist), "p: arg list too long", status 1.
                                      The environment's strings are not counted here */
-  var lim=PROFILE.bash&&!CSH?2097152:V7M||SV&&IRX?5120:0;
+  var lim=PROFILE.bash&&!CSH?2097152:V7M||SV&&IRX?5120:B43&&!CSH?20480:0,env=0; /* 4.3BSD's NCARGS (sys/h/param.h) is 20480, and the environment's strings count too (real 4.3BSD:
+                                     /bin/echo and 20300 bytes runs, 20400 bytes is too long, with 102 bytes of environment) */
   if(!lim||word.indexOf('/')<0&&(PROFILE.bash?builtinNow(name):V7M?V7INT.has(name):SVBUILTIN.has(name)))return false; /* /usr/bin/true is the program, true the builtin */
   var tot=0,one=false;
   words.forEach(function(w){var n=String(w).length+1;tot+=n;if(n>131072)one=true});
-  if(PROFILE.bash?!one&&tot+8*words.length<=lim:tot<lim)return false;
+  if(B43&&!CSH&&!PROFILE.bash)['HOME','SHELL','TERM','USER','PATH'].forEach(function(k){var v=k==='HOME'?ST.home:k==='USER'?ST.user:ENV[k];if(v!=null)env+=k.length+String(v).length+2}); /* login's environment (what sh is given; its own variables are not all exported) */
+  if(PROFILE.bash?!one&&tot+8*words.length<=lim:B43?tot+env<=lim:tot<lim)return false;
   var path=word;
   if(word.indexOf('/')<0){var h=pathFind(word,function(n){return n.type==='f'&&!!n.bin});if(h)path=h.path}
   if(DASH)typeLine(bashAt()+word+': Argument list too long','err');
   else if(PROFILE.bash)typeLine(bashAt()+path+': Argument list too long','err');
-  else typeLine(path+': arg list too long','err');
+  else typeLine((SCRIPTS&&SCRLN&&SCRLN.name?SCRLN.name+': ':'')+path+': arg list too long','err'); /* failed()'s prp(): a shell not reading the terminal (a script, sh -c) names itself first (real 4.3BSD: "sh: /bin/echo: arg list too long") */
   queue(function(){STATUS=PROFILE.bash?126:1});
   return true;
 }
@@ -5666,6 +5669,18 @@ function runScript(lines,args,dot,cstr){ /* a script: a tree of statements, insi
       return;
     }
   }
+  else if(!CSH&&!PROFILE.dos&&!PROFILE.noUnix){ /* V7's, 4.3BSD's and IRIX's sh read a ( list ) or { list; } over lines whole: a word it did not expect in one ends the
+                                                   script there, at the word's line (real V7 and 4.3BSD: "m1: syntax error at line 2: `fi' unexpected", status 2) */
+    var ve=treeErr(L0);
+    if(ve&&ve.tok&&ve.body){ /* only in a body: the rest synCheck has read already */
+      var pl=(L0[ve.from]||'').split('\n')[ve.ln-ve.from]||'',vl=ve.ln+1+base;
+      if(/^\w+$/.test(ve.tok)&&pl.replace(/\s+$/,'').slice(-ve.tok.length)===ve.tok)vl++; /* a word at the end of its line: the newline that ends it is read, and counted, first (real V7: "{ echo a" "fi" "}" is at line 3) */
+      var cut3=lastGood(L1,Math.min(ve.from,lines.length));
+      if(cut3)runScript(lines.slice(0,cut3),args,dot);
+      queue(function(){typeLine(name+': syntax error at line '+vl+": `"+ve.tok+"' unexpected",'err');queue(function(){STATUS=2})});
+      return;
+    }
+  }
   if(!PROFILE.dos&&!tree&&!(tree=treeOf(L1,'syntax error: end of file unexpected')))return; /* dash's is read already */
   if(tree)walkTree(tree,function(n){if(n.L!==undefined)n.sl=n.L+1+(n.Q||0)+base}); /* sl: the line each command is on, for bash's name: line N: */
   queue(function(){return sleep(0)}); /* so that ^C can reach a script that keeps running itself */
@@ -6014,7 +6029,7 @@ function treeErr(L){ /* the first syntax error in a script's lines (joined: srcJ
       if(!e)return false;
       if(e.eof)r={ln:at0+nl+BL.length-1,tok:b.close,want:null}; /* the body ends before what it began does: its ) or } is the word it did not expect */
       else r={ln:at0+nl+e.ln,tok:e.tok,msg:e.msg,want:e.want!=null?e.want:(/\S/.test(BL.slice(0,e.ln).join('\n'))||e.ln===0&&/\S/.test((BL[0]||'').split(e.tok)[0])?b.close:'')}; /* dash: what it wanted, once the list has a command */
-      r.from=n.L;
+      r.from=n.L;r.body=true;
       return true;
     });
   });

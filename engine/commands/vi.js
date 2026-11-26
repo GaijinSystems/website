@@ -1395,6 +1395,9 @@ P.command({names:['vi'],path:'/bin',
     if(P.profile.bash){ /* vim's -R (read only), -e (Ex mode), -N and -C ('nocompatible' or not), and -- before the files */
       f=[];
       for(var i=0;i<a.length;i++){var x=a[i];if(x==='--'){f=f.concat(a.slice(i+1));break}if(x==='-R')o.ro=true;else if(x==='-e')o.line=true;else if(x==='-N')o.nocp=true;else if(x==='-C')o.nocp=false;else f.push(x)}
+      var va=vimArgs(a);
+      if(va.err){['VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)',va.err,'More info with: "vim -h"'].forEach(function(l){P.typeLine(l,'err')});P.status(1);return} /* mainerr() */
+      f=va.files;
       if(o.line){vimEx(Vi(f[0],null,o));return}
     }
     if(P.piped()){P.typeLine('ex: Visual needs addressable cursor or upline capability','err');return}
@@ -1405,6 +1408,26 @@ P.command({names:['vi'],path:'/bin',
     });
     if(P.profile.bash)P.queue(function(){if(V&&V.next&&V.next.k==='ex')vimEx(V,true)}); /* Q */
   }});
+
+/* vim 9.1's command_line_scan() as trixie's vim.tiny reads the words: the options it does not know, and those whose argument is missing,
+   stop it with mainerr() (the whole word quoted, in err); files: the words that are not options or their arguments */
+function vimArgs(a){
+  var F=[];
+  function no(m){return {err:m,files:F}}
+  for(var i=0;i<a.length;i++){var x=a[i];
+    if(x==='--')return {err:null,files:F.concat(a.slice(i+1))};
+    if(x.charAt(0)!=='-'||x==='-'){F.push(x);continue}
+    if(x.charAt(1)==='-'){var n=x.slice(2);
+      if(/^(help|version|literal|nofork|not-a-term|ttyfail|clean)$/i.test(n)||/^noplugin/i.test(n))continue;
+      if(/^(cmd|startuptime|log)$/i.test(n)){if(++i>=a.length)return no('Argument missing after: "'+x+'"');continue}
+      return no('Unknown option argument: "'+x+'"')}
+    for(var j=1;j<x.length;j++){var c=x.charAt(j);
+      if(/[cdistTuUwW]/.test(c)){if(j+1<x.length)break;if(++i>=a.length)return no('Argument missing after: "'+x+'"');break}
+      if(/[oOp]/.test(c)){while(/\d/.test(x.charAt(j+1)))j++;continue} /* -o3: three windows */
+      if(!/[AbCeEfFghHlLmMnNqRrSvVxXyZ?]/.test(c))return no('Unknown option argument: "'+x+'"')}
+  }
+  return {err:null,files:F};
+}
 
 /* vim's Ex mode, at its : prompt: by the name ex (vim -e), or from the screen with Q. Its commands from a pipe are read without a prompt,
    and without the messages before the first */
