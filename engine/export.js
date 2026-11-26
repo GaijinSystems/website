@@ -111,16 +111,26 @@ function tarName(){
 function baseName(p){return p.split('/').pop()||'file'}
 function plural(n,w){return n+' '+w+(n===1?'':'s')}
 
+/* what a machine offers besides the visitor's files (VMS: what its line printer has printed), listed after them and
+   downloaded one at a time: PH.offerDownload({name: 'LPA0.LIS', about: 'what the line printer printed', get: function(){...}}),
+   get giving the bytes as a string (a byte a character), or null when there is nothing. The machine keeps them itself
+   (PH.save), so that they are there after a reload */
+var OFFERS=[];
+PH.offerDownload=function(o){OFFERS.push(o)};
+function offers(){
+  return OFFERS.map(function(o,i){var s=null;try{s=o.get()}catch(x){console.error(x)}return s?{name:String(o.name),about:o.about,bytes:latin(String(s)),value:'+'+i}:null}).filter(Boolean);
+}
+
 function filesKey(su,said){
-  var C=collect();
+  var C=collect(),X=offers();
   if(!C){su.page('files',['this machine does not keep your files.']);return}
   var F=C.items.filter(function(x){return x.type==='f'||x.type==='h'});
-  if(!C.items.length){
+  if(!C.items.length&&!X.length){
     su.page('files',['you have no files of your own on this machine.','','files you make or change here are kept in this browser, and can be downloaded from here.']
       .concat(C.out.length?['','left out (the machine keeps only their size):'].concat(C.out.map(function(p){return '  '+p})):[]));
     return;
   }
-  var size=F.reduce(function(t,x){return t+(x.type==='f'?x.bytes.length:0)},0),items=[
+  var size=F.reduce(function(t,x){return t+(x.type==='f'?x.bytes.length:0)},0),items=!C.items.length?[{text:'you have no files of your own on this machine.'}]:[
     {text:'your files on this machine: '+plural(F.length,'file')+', '+plural(size,'byte')+'.'},
     {text:''},
     {text:'all of them: '+tarName(),value:'*'},
@@ -136,11 +146,20 @@ function filesKey(su,said){
     items.push({text:''},{text:'left out (the machine keeps only their size):',dim:true});
     C.out.forEach(function(p){items.push({text:'  '+p,dim:true})});
   }
+  if(X.length){
+    items.push({text:''},{text:'and from the machine:'});
+    X.forEach(function(x){items.push({text:x.name+'  '+plural(x.bytes.length,'byte')+(x.about?'  ('+x.about+')':''),value:x.value})});
+  }
   su.choose('files',items,function(v){
     if(v===null)return;
     var now=collect(),name,msg='';
     if(!now){su.say('this machine does not keep your files.');return}
-    if(v==='*'){
+    if(v.charAt(0)==='+'){
+      var o=offers().filter(function(y){return y.value===v})[0];
+      if(!o){filesKey(su,'that has gone.');return}
+      name=o.name;
+      download(name,[o.bytes],'application/octet-stream');
+    }else if(v==='*'){
       var t=tar(now.items);
       name=tarName();
       if(t.out.length)msg=' '+plural(t.out.length,'name')+' too long for a tar file left out.';
