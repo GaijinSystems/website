@@ -3136,8 +3136,8 @@ function runCmd(s,words,src){
   var cn=f&&PROFILE.bash&&PH.argv0&&(word.indexOf('/')>=0?find(word):rp!==undefined&&c===word?rp:pathProg(word)),cb=word.replace(/^.*\//,''); /* a program run by a path (/usr/sbin/modinfo, a symbolic link to it), or a copy run by a name of its own: argv[0] is the word */
   if(cn&&progOf(cn)===name&&word!==name)ARGV0={me:name,full:word,short:cb};
   try{
-    if(f&&PH.versionOf&&PH.versionOf(name,args))return; /* a machine whose programs answer --version (Debian's): it has said what each prints */
-    if(f&&!NOH[name]&&args.indexOf(PROFILE.bash?'--help':'-h')>=0&&has(MAN,name)){typeLine((PROFILE.bash?'Usage: ':'usage: ')+MAN[name].syn);return} /* GNU's tools take -h for other things */
+    var vo=f&&PH.versionOf&&PH.versionOf(name,args);if(vo===true)return; /* a machine whose programs answer --version (Debian's): it has said what each prints, or ('run') that the program reads this --help as an operand */
+    if(f&&!NOH[name]&&vo!=='run'&&(PROFILE.bash?!(PH.builtin&&PH.builtin(name))&&args.slice(0,args.indexOf('--')+1?args.indexOf('--'):args.length).indexOf('--help')>=0:args.indexOf('-h')>=0)&&has(MAN,name)){typeLine((PROFILE.bash?'Usage: ':'usage: ')+MAN[name].syn);return} /* GNU's tools take -h for other things; getopt stops at "--", and bash's builtins answer --help themselves (PH.versionOf) */
     if(f&&argsBig(name,words,word))return;
     if(f){
       CURRENT=name;
