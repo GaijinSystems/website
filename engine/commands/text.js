@@ -1659,6 +1659,7 @@ function shRun(a,raw){
 /* the shell's own: read, shift, break, continue and : */
 function builtin(names,run){P.command({names:names,noHelpFlag:true,run:run})}
 builtin([':'],function(){P.status(0)});
+P.command({names:['getopts'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){P.getopts(words)}}); /* bash's and dash's getopts (the engine's); IRIX's System V sh has its own, V7's and 4.3BSD's sh none */
 /* bash's and dash's eval: its arguments, joined with spaces, read and run by this shell as a line of its own; with none, or only
    empty ones, status 0 (eval.def, dash's evalcmd) */
 P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){
@@ -1883,7 +1884,7 @@ builtin(['read'],function(a,raw,words){
       }
       if(cut)eof=true;
     }
-    if(eof&&!C.length){N.forEach(function(k){if(ID.test(k))P.env[k]=''});if(bash&&!N.length)P.env.REPLY='';pathRead(N);P.status(1);return} /* end of input: each name is set to nothing (V7's readvar, bash's read) */
+    if(eof&&!C.length){N.forEach(function(k){if(ID.test(k))P.env[P.bashVars.ref(k)]=''});if(bash&&!N.length)P.env.REPLY='';pathRead(N);P.status(1);return} /* end of input: each name is set to nothing (V7's readvar, bash's read) */
     var all=C.map(function(x){return x.c}).join('');
     if(bash&&!N.length){P.env.REPLY=all;P.status(eof?1:0);return} /* no name: the line as it is, in REPLY */
     for(var i=0;i<N.length;i++)if(!ID.test(N[i])){notId(N[i]);return}
@@ -1915,7 +1916,7 @@ builtin(['read'],function(a,raw,words){
         else V[n]+=C[j].c;
       }
     }
-    N.forEach(function(k,i){P.env[k]=V[i]});pathRead(N);
+    N.forEach(function(k,i){P.env[P.bashVars.ref(k)]=V[i]});pathRead(N); /* bash's nameref: the variable it names */
     P.status(eof?1:0);
   }
 });
