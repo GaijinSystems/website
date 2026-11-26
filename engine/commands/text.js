@@ -1592,7 +1592,7 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace();if(V)V.fresh();P.xtrace(false);shRun(a,raw);P.trapExit(true);P.queue(function(){back();P.xtrace(xt);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
+},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace(),fl=P.shFlags();if(V)V.fresh();P.xtrace(false);P.shFlags({u:false,d:'',s:true});shRun(a,raw);P.trapExit(true);P.queue(function(){back();P.xtrace(xt);P.shFlags(fl);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 var BASHLONG=['debug','debugger','dump-po-strings','dump-strings','help','init-file','login','noediting','noprofile','norc','posix','pretty-print','rcfile','restricted','verbose','version']; /* bash 5.2's long_args, as its usage lists them */
 function shBadOpt(a,raw){ /* bash's and dash's own options, before the first operand: one they do not know is an error, status 2 (bash: its usage; dash: Illegal option) */
   var me=(raw||'sh').trim().split(/\s+/)[0].replace(/^(['"])(.*)\1$/,'$2'),d=dash(),bad=null;
@@ -1629,8 +1629,11 @@ function shRun(a,raw){
      after -c too (sh -c -x 'cmd': the string is the first word that is not an option) */
   if(/x/.test(fl))P.xtrace(true);
   if(/c/.test(fl))a=['-c'].concat(a);
+  if(!P.profile.bash)P.shFlags({u:/u/.test(fl),d:'xnvtierku'.split('').filter(function(f){return fl.indexOf(f)>=0}).join(''),s:/c/.test(fl)&&a.length<3}); /* the Bourne shell's -u, its $- as options()
+     first makes it, and its s flag: a -c string with no arguments after it (main.c: dolc<2), not a file */
   var c=/c/.test(fl)&&/^\s*\S+\s+(?:--[a-z][-a-z]*\s+)*(?:-[xvenu]*c[xvenu]*\s+|-[xvenu]+\s+)*?(?:-[xvenu]*c[xvenu]*|'-c')\s+([\s\S]*)$/.exec(raw||''); /* sh -c 'a command'; '-c' as env passes it on */
   if(c&&P.profile.bash&&a.length>1){var me=(raw||'sh').trim().split(/\s+/)[0].replace(/^(['"])(.*)\1$/,'$2');P.runScript(P.strLines(a[1]),[a.length>2?a[2]:me].concat(a.slice(3)),undefined,'environment');return} /* bash -c 'string' [name [arg ...]]: name is $0 (else the shell's own argv[0], as it was run: /bin/sh -c: /bin/sh), the rest $1 on */
+  if(c&&a.length>2){var CA=a[1].split('\n');CA.open=true;P.runScript(CA,a.slice(2));return} /* sh -c 'string' name arg ...: name is $0, the name its errors start with (real V7 and 4.3BSD under simh, IRIX 4.0.5 under qemu-irix: "a: zz: parameter not set") */
   if(c){var CL=P.unquote(c[1]).split('\n');CL.open=true;P.runScript(CL);return} /* open: the string's last line has no newline after it */
   var n=P.unread(P.find(a[0]));
   function fail(m,st){P.typeLine(m,'err');P.queue(function(){P.status(st)})}
@@ -2054,9 +2057,11 @@ cmd('set','print the shell variables','set',function(pr){ /* the page of csh's s
     if(!(f==='--'&&!oldSh())&&/[^xnvtsierku]/.test(f.slice(1))){if(P.bourne.v7sh())P.xtrace(false);shErr(f+': bad option(s)');return} /* -- ends the flags on System V's sh. V7's and 4.3BSD's options() clear -x and -v before they look at the letters, so a bad one leaves them off (real 4.3BSD: set -x, then set -z a: "+ set -z a ", "-z: bad option(s)", and the next command is not traced) */
     if(P.bourne.v7sh())P.xtrace(/x/.test(f)); /* V7's options(): any set -flags clears -x and -v first, then sets those given (set +x is $1) */
     else if(sv&&f==='-')P.xtrace(false);else if(sv&&/x/.test(f))P.xtrace(true); /* SVR3's args.c options(): set - turns -x and -v off, -x sets it, and the others stay */
+    if((P.bourne.v7sh()||sv)&&/u/.test(f))P.shFlags({u:true}); /* -u: a parameter not set is an error from now on (only set +u, on System V's, takes it off) */
   }
-  else if(sv&&r[0].charAt(0)==='+'){if(/x/.test(r.shift()))P.xtrace(false)} /* set +x: off */
+  else if(sv&&r[0].charAt(0)==='+'){var g=r.shift();if(/x/.test(g))P.xtrace(false);if(/u/.test(g))P.shFlags({u:false})} /* set +x, set +u: off */
   if(r.length)P.args([P.args()[0]].concat(r));
+  if(P.bourne.v7sh())P.shFlags({d:true}); /* V7's options() writes $- again at every set with arguments */
   P.status(0);
 });
 cmd('ln','make a link','ln target [ newname ]',function(pr){

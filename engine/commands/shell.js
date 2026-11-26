@@ -49,7 +49,7 @@ P.command({names:['alias'],core:true,noHelpFlag:true, /* -h inside a quoted comm
   run:function(a,raw,words){
     var rest=raw.replace(/^\s*\S+\s*/,'').trim(),m; /* the command keeps its case */
     if(!rest){
-      if(!P.aliases.length){P.typeLine('no aliases.');return}
+      if(!P.aliases.length){if(!P.profile.bash&&!P.profile.csh)P.typeLine('no aliases.');return} /* bash and dash (real trixie: sh -c 'alias; echo rc=$?' gives rc=0 alone), and csh's plist() of an empty list (4.3BSD sh.func.c doalias), print nothing */
       P.say(P.aliases.slice().sort(function(a,b){return a.from.join(' ')<b.from.join(' ')?-1:1}).map(aliasRow));return; /* alphabetical */
     }
     if(P.profile.bash){bashAlias(words.slice(1));return}
