@@ -1766,16 +1766,16 @@ builtin(['read'],function(a,raw,words){
         var ch=x.charAt(j);
         if('adinNptu'.indexOf(ch)>=0){
           var v=j+1<x.length?x.slice(j+1):N.shift();
-          if(v===undefined){P.typeLine('bash: read: -'+ch+': option requires an argument','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
+          if(v===undefined){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: -'+ch+': option requires an argument','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
           o[ch]=v;break;
         }
-        if('ers'.indexOf(ch)<0){P.typeLine('bash: read: -'+ch+': invalid option','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
+        if('ers'.indexOf(ch)<0){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: -'+ch+': invalid option','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
         o[ch]=true;
       }
     }
   }
   if(dash()&&!N.length){P.typeLine(P.bashAt()+'read: arg count','err');P.status(2);return} /* dash's read needs a name */
-  function notId(k){if(bash){P.typeLine('bash: read: `'+k+"': not a valid identifier",'err');P.status(1)}else P.failed(k+': is not an identifier')}
+  function notId(k){if(bash){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: `'+k+"': not a valid identifier",'err');P.status(1)}else P.failed(k+': is not an identifier')}
   if(N.length&&!ID.test(N[0])){notId(N[0]);return} /* the first name is looked at before it reads (V7's readvar, bash's read) */
   var esc=!(bash&&o.r),C=[],eof=false,more=false,cut=false; /* C: the line's characters, {c, q}: q when a backslash quoted it; more: a line that goes on */
   function next(then){ /* cut: the input ended in the middle of this line, with no newline: it is read, and read still says end of input (bash, V7's readvar) */
