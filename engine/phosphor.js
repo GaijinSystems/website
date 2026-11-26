@@ -1967,7 +1967,7 @@ var GONE=Symbol('HOME unset'),ENV=Object.assign(Object.create(null),{PATH:':/bin
 Object.assign(PH,{ /* what commands and machine hooks may use */
   profile:PROFILE,st:ST,cmds:CMDS,man:MAN,paths:PATHS,help:function(){return HELP.slice()},coarse:coarse,tapHint:TAPHINT,own:function(n){return has(OWN,n)},
   hist:function(){return hist.slice()},setHist:function(L){hist=L.slice(-HMAX);hi=hist.length}, /* a shell's history -c, -d or -s */
-  setPrompt:function(f){promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,bashOpts:bashOpts,failed:failed,shvars:CSHV,shwords:CSHW,
+  setPrompt:function(f){promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,prp:prp,bashOpts:bashOpts,bashHelpOpt:bashHelpOpt,evalTyped:evalTyped,failed:failed,shvars:CSHV,shwords:CSHW,
   /* what a game keeps between visits, in this browser only; false or null when the browser refuses. Each key a machine
      reads or writes is noted as that machine's (noteKey), so the power button's reset can clear it */
   saved:function(k){var v;try{v=JSON.parse(localStorage.getItem('phosphor-9/'+k))}catch(e){return null}if(v!==null)noteKey(k);return v},
@@ -3050,6 +3050,14 @@ function argsBig(name,words,word){ /* a program whose arguments do not fit exec'
                                      stack's quarter): bash "bash: /usr/bin/ls: Argument list too long", dash "dash: 1: ls: ...", 126. V7's exece (sys1.c): NCARGS (5120) bytes,
                                      NULs and all, or more; IRIX 4's ARG_MAX (limits.h) 5120 likewise: sh's execs (service.c) failed(p, arglist), "p: arg list too long", status 1.
                                      The environment's strings are not counted here */
+  if(B43&&CSH){ /* 4.3BSD csh's glob(): the words, NULs and all, have NCARGS-4 bytes (20476) and GAVSIZ (NCARGS/6) words of room, else "Arguments too long."; in a
+                   builtin error() ends the line, status 1; a program's own process (glob runs after the fork) says it and exits 1 (real 4.3BSD under simh: echo * and
+                   /bin/echo * among 2500 names of 8 letters; 1500 run) */
+    var gt=0;words.forEach(function(w){gt+=String(w).length+1});
+    if(gt<20476&&words.length<3413)return false;
+    if(CSHBUILTIN.has(name)&&word.indexOf('/')<0)failed('Arguments too long.');else{typeLine('Arguments too long.','err');queue(function(){STATUS=1})}
+    return true;
+  }
   var lim=PROFILE.bash&&!CSH?2097152:V7M||SV&&IRX?5120:B43&&!CSH?20480:0,env=0; /* 4.3BSD's NCARGS (sys/h/param.h) is 20480, and the environment's strings count too (real 4.3BSD:
                                      /bin/echo and 20300 bytes runs, 20400 bytes is too long, with 102 bytes of environment) */
   if(!lim||word.indexOf('/')<0&&(PROFILE.bash?builtinNow(name):V7M?V7INT.has(name):SVBUILTIN.has(name)))return false; /* /usr/bin/true is the program, true the builtin */
@@ -3061,7 +3069,7 @@ function argsBig(name,words,word){ /* a program whose arguments do not fit exec'
   if(word.indexOf('/')<0){var h=pathFind(word,function(n){return n.type==='f'&&!!n.bin});if(h)path=h.path}
   if(DASH)typeLine(bashAt()+word+': Argument list too long','err');
   else if(PROFILE.bash)typeLine(bashAt()+path+': Argument list too long','err');
-  else typeLine((SCRIPTS&&SCRLN&&SCRLN.name?SCRLN.name+': ':'')+path+': arg list too long','err'); /* failed()'s prp(): a shell not reading the terminal (a script, sh -c) names itself first (real 4.3BSD: "sh: /bin/echo: arg list too long") */
+  else typeLine((V7SH()?prp():SCRIPTS&&SCRLN&&SCRLN.name?SCRLN.name+': ':'')+path+': arg list too long','err'); /* failed()'s prp(): a shell not reading the terminal (a script, sh -c) names itself first (real 4.3BSD: "sh: /bin/echo: arg list too long") */
   queue(function(){STATUS=PROFILE.bash?126:1});
   return true;
 }
@@ -3143,7 +3151,7 @@ function runCmd(s,words,src){
       CURRENT=name;
       try{f(args,s,words,typed)}catch(e){console.error(e);typeLine(name+': core dumped','err')} /* typed: as for the fallback, for a machine that takes the terminal's own commands as its lines (CMS) */
     }
-    else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+(DEVAL?'eval: ':'')+word+': not found':PROFILE.bash?bashAt()+word+(word.indexOf('/')>=0&&!find(word)?': No such file or directory':': command not found'):(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1. bash: a name with a / in it that is not there is No such file or directory (real trixie: "-bash: ./nosuchfile: No such file or directory") */
+    else if(!(PH.fallback&&PH.fallback(word,s,args,typed))){typeLine(DASH?bashAt()+(DEVAL?'eval: ':'')+word+': not found':PROFILE.bash?bashAt()+word+(word.indexOf('/')>=0&&!find(word)?': No such file or directory':': command not found'):prp()+(shTop()?'%s: not found':PROFILE.notFound).replace('%s',word),'err');if(PROFILE.bash)queue(function(){STATUS=127})} /* bash: 127; V7 sh's failed() and csh's bferr() leave 1. bash: a name with a / in it that is not there is No such file or directory (real trixie: "-bash: ./nosuchfile: No such file or directory") */
   }finally{if(ARGV0)queue(function(){ARGV0=null},true)}
 }
 /* ---------- the shell: words, quotes, $variables, wildcards, pipes, redirection, && and || ---------- */
@@ -4174,7 +4182,7 @@ function runPipeline(stages){
       if(st.in!==null){
         var n=unread(find(st.in));
         if(DASH&&(!n||n.prot)){typeLine(bashAt()+'cannot open '+st.in+': '+(n?'Permission denied':'No such file'),'err');queue(function(){STATUS=2});pipe=[];ok=false;return} /* dash's redirection errors: status 2 */
-        if(!n||n.type==='d'||n.prot){typeLine(PROFILE.bash?bashAt()+st.in+': '+(!n?'No such file or directory':n.prot?'Permission denied':'Is a directory'):st.in+(CSH?(n&&n.prot?': Permission denied':': No such file or directory'):': cannot open'),'err');pipe=[];ok=false;return}
+        if(!n||n.type==='d'||n.prot){typeLine(PROFILE.bash?bashAt()+st.in+': '+(!n?'No such file or directory':n.prot?'Permission denied':'Is a directory'):prp()+st.in+(CSH?(n&&n.prot?': Permission denied':': No such file or directory'):': cannot open'),'err');pipe=[];ok=false;return}
         pipe=textOf(n);pipe.from=n; /* from: the file, which wc's widths look at */
       }
       if(st.here!==undefined)pipe=st.here.split('\n'); /* <<<: bash gives it a newline at its end */
@@ -4199,10 +4207,10 @@ function runPipeline(stages){
         var why=null;[st.out,st.err].concat(st.mk.map(function(x){return x.f})).some(function(f){return f!==null&&f!==undefined&&(why=PH.mayCreate(norm(f),f))});
         if(why){if(typeof why==='string')typeLine(why,'err');pipe=[];ok=false;return} /* true: the machine has said it itself */
       }
-      if(st.err!==null&&!writeFile(st.err,[],!!st.errApp)){oopsW('',st.err,st.err+': cannot create');pipe=[];ok=false;return}
-      if(st.out!==null&&!writeFile(st.out,[],true)){if(CSH&&!PROFILE.perror)typeLine(st.out+': Permission denied','err');else oopsW('',st.out,st.out+': cannot create');pipe=[];ok=false;return}
+      if(st.err!==null&&!writeFile(st.err,[],!!st.errApp)){oopsW('',st.err,prp()+st.err+': cannot create');pipe=[];ok=false;return}
+      if(st.out!==null&&!writeFile(st.out,[],true)){if(CSH&&!PROFILE.perror)typeLine(st.out+': Permission denied','err');else oopsW('',st.out,prp()+st.out+': cannot create');pipe=[];ok=false;return}
       if(st.out!==null&&!st.app)writeFile(st.out,[],false);
-      for(var k=0;k<st.mk.length;k++)if(!writeFile(st.mk[k].f,[],st.mk[k].app)){oopsW('',st.mk[k].f,st.mk[k].f+': cannot create');pipe=[];ok=false;return}
+      for(var k=0;k<st.mk.length;k++)if(!writeFile(st.mk[k].f,[],st.mk[k].app)){oopsW('',st.mk[k].f,prp()+st.mk[k].f+': cannot create');pipe=[];ok=false;return}
       if(st.err!==null||st.errClosed)errs=[];
       var toGlass=st.glass&&(!errs||st.glassOld); /* >&2 2>f: the >&2 took the old 2 */
       if(st.glass&&!toGlass)SINK=errs; /* >&2 when 2 is a file */
@@ -4303,7 +4311,15 @@ function substitute(s,then,done,dq){ /* run every `command`, left to right, put 
   if(!m){then(done+s);return}
   var before=done+(PROFILE.bash&&s.indexOf('`'+SUM,m.a)>=0?varsNow(s.slice(0,m.a),!!dq):s.slice(0,m.a)); /* bash expands a word at a time: $y before a $((y++)) after it is the value before */
   /* x=`command`, and csh's set x = `command`, are one word whatever it prints */
-  capture(m.cmd,function(sink){var one=/(^|\s)[A-Za-z_]\w*=$/.test(before)||CSH&&/(^|&&|\|\||\))\s*set\s[^&|]*=\s*$/.test(before.replace(/"[^"]*"|'[^']*'/g,'q'));substitute(s.slice(m.b+1),then,before+SEP+guard(subText(sink,one||m.dq),one),m.dq)});
+  capture(m.cmd,function(sink){if(B43&&CSH&&cshTooLong(sink,m.dq,before))return;var one=/(^|\s)[A-Za-z_]\w*=$/.test(before)||CSH&&/(^|&&|\|\||\))\s*set\s[^&|]*=\s*$/.test(before.replace(/"[^"]*"|'[^']*'/g,'q'));substitute(s.slice(m.b+1),then,before+SEP+guard(subText(sink,one||m.dq),one),m.dq)});
+}
+function cshTooLong(L,dq,before){ /* 4.3BSD csh's backeval(): a word of what a `command` printed (split at blanks and newlines, in " " at newlines only) has room
+                                    for BUFSIZ-4 characters with its NUL (psave), so 1019 or more is "Word too long." (real 4.3BSD under simh: 1018 runs, 1019 does not).
+                                    In a builtin, error(): the rest of the line does not run, status 1; a program's own process (fork first) says it and exits 1 */
+  if(!L.some(function(l){return String(l).split(dq?/\n/:/[ \t\n]+/).some(function(w){return w.length>=1019})}))return false;
+  var w0=String(before).replace(/[\uE000-\uF8FF]/g,' ').trim().split(/\s+/)[0]||'';
+  if(CSHBUILTIN.has(w0))failed('Word too long.');else{typeLine('Word too long.','err');STATUS=1}
+  return true;
 }
 var NLKEEP='\uE016'; /* a newline a `command` printed, kept in its word: unguard makes it a newline again */
 function subText(L,keep){ /* what a `command` printed, as its value: sh, bash and dash drop the newlines at its end and keep those inside (keep: in " " and
@@ -4583,12 +4599,12 @@ function current(job,what){ /* the + and - jobs: bash's set_current_job and rese
 }
 /* the signals: number, name, what a job it ended or stopped says. bash's are Linux's (glibc's strsignal), csh's 4.3BSD's (its mesg[]),
    IRIX's its own numbering (signal.h, the MIPS ABI's) with Berkeley's words, V7's its own sysmsg[], which has nothing for INT and PIPE */
-var SIGNALS=PROFILE.signals==='irix'?'1 HUP Hangup|2 INT Interrupt|3 QUIT Quit|4 ILL Illegal instruction|5 TRAP Trace/BPT trap|6 ABRT Abort|7 EMT EMT trap|8 FPE Floating exception|9 KILL Killed|10 BUS Bus error|11 SEGV Segmentation fault|12 SYS Bad system call|13 PIPE Broken pipe|14 ALRM Alarm clock|15 TERM Terminated|16 USR1 User defined signal 1|17 USR2 User defined signal 2|18 CHLD Child exited|19 PWR Power failure|20 WINCH Window size changed|21 URG Urgent I/O condition|22 POLL I/O possible|23 STOP Stopped (signal)|24 TSTP Stopped|25 CONT Continued|26 TTIN Stopped (tty input)|27 TTOU Stopped (tty output)|28 VTALRM Virtual timer expired|29 PROF Profiling timer expired|30 XCPU Cputime limit exceeded|31 XFSZ Filesize limit exceeded'
+var SIGNALS=PROFILE.signals==='irix'?'1 HUP Hangup|2 INT Interrupt|3 QUIT Quit|4 ILL Illegal instruction|5 TRAP Trace/BPT trap|6 ABRT Abort|7 EMT EMT trap|8 FPE Floating exception|9 KILL Killed|10 BUS Bus error|11 SEGV Segmentation fault|12 SYS Bad system call|13 PIPE Broken pipe|14 ALRM Alarm clock|15 TERM Terminated|16 USR1 User defined signal 1|17 USR2 User defined signal 2|18 CHLD Child exited|19 PWR Power failure|20 STOP Stopped (signal)|21 TSTP Stopped|22 POLL I/O possible|23 IO I/O possible|24 URG Urgent I/O condition|25 WINCH Window size changed|26 VTALRM Virtual timer expired|27 PROF Profiling timer expired|28 CONT Continued|29 TTIN Stopped (tty input)|30 TTOU Stopped (tty output)|31 XCPU Cputime limit exceeded|32 XFSZ Filesize limit exceeded' /* IRIX 4.0.5's <sys/signal.h>: 32 of them, STOP 20 to XFSZ 32 (IO's words, as POLL's, unverified (source)) */
   :PROFILE.bash?'1 HUP Hangup|2 INT Interrupt|3 QUIT Quit|4 ILL Illegal instruction|5 TRAP Trace/breakpoint trap|6 ABRT Aborted|7 BUS Bus error|8 FPE Floating point exception|9 KILL Killed|10 USR1 User defined signal 1|11 SEGV Segmentation fault|12 USR2 User defined signal 2|13 PIPE Broken pipe|14 ALRM Alarm clock|15 TERM Terminated|16 STKFLT Stack fault|17 CHLD Child exited|18 CONT Continued|19 STOP Stopped (signal)|20 TSTP Stopped|21 TTIN Stopped (tty input)|22 TTOU Stopped (tty output)|23 URG Urgent I/O condition|24 XCPU CPU time limit exceeded|25 XFSZ File size limit exceeded|26 VTALRM Virtual timer expired|27 PROF Profiling timer expired|28 WINCH Window changed|29 IO I/O possible|30 PWR Power failure|31 SYS Bad system call'
   :PROFILE.csh?'1 HUP Hangup|2 INT Interrupt|3 QUIT Quit|4 ILL Illegal instruction|5 TRAP Trace/BPT trap|6 IOT IOT trap|7 EMT EMT trap|8 FPE Floating exception|9 KILL Killed|10 BUS Bus error|11 SEGV Segmentation fault|12 SYS Bad system call|13 PIPE Broken pipe|14 ALRM Alarm clock|15 TERM Terminated|16 URG Urgent I/O condition|17 STOP Stopped (signal)|18 TSTP Stopped|19 CONT Continued|20 CHLD Child exited|21 TTIN Stopped (tty input)|22 TTOU Stopped (tty output)|23 IO I/O possible|24 XCPU Cputime limit exceeded|25 XFSZ Filesize limit exceeded|26 VTALRM Virtual timer expired|27 PROF Profiling timer expired|28 WINCH Window size changed|29 - Signal 29|30 USR1 User defined signal 1|31 USR2 User defined signal 2'
   :'1 HUP Hangup|2 INT |3 QUIT Quit|4 ILL Illegal instruction|5 TRAP Trace/BPT trap|6 IOT IOT trap|7 EMT EMT trap|8 FPE Floating exception|9 KILL Killed|10 BUS Bus error|11 SEGV Memory fault|12 SYS Bad system call|13 PIPE |14 ALRM Alarm call|15 TERM Terminated';
 var SIG={};SIGNALS.split('|').forEach(function(x){var m=x.match(/^(\d+) (\S+) ?(.*)$/);SIG[m[1]]={name:m[2],says:m[3]};if(m[2]!=='-')SIG[m[2]]=+m[1]});
-if(PROFILE.signals==='irix'){SIG.IOT=6;SIG.CLD=18;SIG.IO=22;SIG[19].none=true} /* the other names signal.h gives them; PWR's default is to ignore it */
+if(PROFILE.signals==='irix'){SIG.IOT=6;SIG.CLD=18;SIG[19].none=true} /* the other names signal.h gives them; PWR's default is to ignore it */
 if(PROFILE.bash)for(var RT=34;RT<=64;RT++){ /* glibc's real-time signals, SIGRTMIN (34) to SIGRTMAX (64), named as bash's kill -l names them */
   var rn=RT===34?'RTMIN':RT===64?'RTMAX':RT<50?'RTMIN+'+(RT-34):'RTMAX-'+(64-RT);
   SIG[RT]={name:rn,says:'Real-time signal '+(RT-34)};SIG[rn]=RT;
@@ -4727,18 +4743,25 @@ function waitAny(L){ /* in a step: until the first of them ends, then that job; 
     L.forEach(function(j){j.done.then(function(){done(j)})});
   });
 }
-function failed(msg,st){if(msg!==null)typeLine(msg,'err');STATUS=st===undefined?1:st;PH.loop('abort')} /* the Bourne shell's failed() (and csh's error()): msg (null: said already), status st (1), and the rest of the line does not run */
+function prp(){return V7SH()&&SCRIPTS&&SCRLN&&SCRLN.name?SCRLN.name+': ':''} /* V7's sh (error.c prp()): a shell not reading the terminal (a script, sh -c) names itself before each of failed()'s messages (real V7 and 4.3BSD: "s1: nosuch: not found", "sh: nofile: cannot open") */
+function failed(msg,st){if(msg!==null)typeLine(prp()+msg,'err');STATUS=st===undefined?1:st;PH.loop('abort')} /* the Bourne shell's failed() (and csh's error()): msg (null: said already), status st (1), and the rest of the line does not run */
 function bashOpts(name,W,ok,usage,each){ /* a bash builtin's options (internal_getopt): the words of W that start with -, up to --, come off it; each(c, the rest
   of its word) for each letter, which may return true when it took the rest as its argument, or false to stop (it has said why). false after a letter
   not in ok: the error, name: usage: usage, status 2 */
   while(W.length&&/^-./.test(W[0])){
     var o=W.shift();if(o==='--')break;
+    if(bashHelpOpt(name,o))return false;
     for(var j=1;j<o.length;j++){var c=o.charAt(j),r;
       if(ok.indexOf(c)<0){typeLine(bashAt()+name+': -'+c+': invalid option','err');typeLine(name+': usage: '+usage,'err');queue(function(){STATUS=2});return false}
       if(each&&(r=each(c,o.slice(j+1)))!==undefined){if(r===false)return false;break}
     }
   }
   return true;
+}
+function bashHelpOpt(name,o){ /* internal_getopt's --help among a builtin's options, wherever it comes before --: what help says of it, status 2 (GETOPT_HELP,
+  builtin_help; real trixie: pwd -L --help). true when it has answered */
+  if(o!=='--help'||!PROFILE.bash||DASH||!has(CMDS,'help'))return false;
+  CMDS.help([name],name,['help',name]);queue(function(){STATUS=2});return true;
 }
 function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
   var W=words.slice(1),bash=PROFILE.bash,csh=CSH;
@@ -4850,7 +4873,7 @@ function jobCmd(name,a,raw,words){ /* jobs, fg, bg, kill, wait and %n */
     typeLine(nm(n0));return;
   }
   if(o1==='-l'&&!v7){ /* the signals: bash's display_signal_list (and its real-time ones), csh's names, sixteen to a line */
-    if(csh){var N=[];for(var q=1;q<=31;q++)N.push(SIG[q].name==='-'?'':SIG[q].name+' ');typeLine(N.slice(0,16).join(''));typeLine(N.slice(16).join(''));return}
+    if(csh){var N=[];for(var q=1;q<=32&&SIG[q];q++)N.push(SIG[q].name==='-'?'':SIG[q].name+' '); /* IRIX's csh: to NSIG-1, 32 */typeLine(N.slice(0,16).join(''));typeLine(N.slice(16).join(''));return}
     if(W[1]!==undefined){W.slice(1).forEach(function(x){var v=/^\d+$/.test(x)?SIG[+x>128?+x-128:+x]:SIG[x.toUpperCase().replace(/^SIG/,'')];if(v===undefined)err(bashAt()+'kill: '+x+': invalid signal specification');else typeLine(typeof v==='number'?String(v):v.name)});return}
     var row='',col=0;
     for(var q2=1;q2<=64;q2++){
@@ -5676,9 +5699,9 @@ function runScript(lines,args,dot,cstr){ /* a script: a tree of statements, insi
   else if(!CSH&&!PROFILE.dos&&!PROFILE.noUnix){ /* V7's, 4.3BSD's and IRIX's sh read a ( list ) or { list; } over lines whole: a word it did not expect in one ends the
                                                    script there, at the word's line (real V7 and 4.3BSD: "m1: syntax error at line 2: `fi' unexpected", status 2) */
     var ve=treeErr(L0);
-    if(ve&&ve.tok&&ve.body){ /* only in a body: the rest synCheck has read already */
+    if(ve&&ve.tok&&(ve.body||V7SH())){ /* in a body (the rest synCheck has read already); V7's and 4.3BSD's anywhere (real: sh -c 'fi', "sh: syntax error at line 1: `fi' unexpected") */
       var pl=(L0[ve.from]||'').split('\n')[ve.ln-ve.from]||'',vl=ve.ln+1+base;
-      if(/^\w+$/.test(ve.tok)&&pl.replace(/\s+$/,'').slice(-ve.tok.length)===ve.tok)vl++; /* a word at the end of its line: the newline that ends it is read, and counted, first (real V7: "{ echo a" "fi" "}" is at line 3) */
+      if(/^\w+$/.test(ve.tok)&&pl.replace(/\s+$/,'').slice(-ve.tok.length)===ve.tok&&!(open0&&ve.ln>=L0.length-1))vl++; /* a word at the end of its line: the newline that ends it is read, and counted, first (real V7: "{ echo a" "fi" "}" is at line 3) */
       var cut3=lastGood(L1,Math.min(ve.from,lines.length));
       if(cut3)runScript(lines.slice(0,cut3),args,dot);
       queue(function(){typeLine(name+': syntax error at line '+vl+": `"+ve.tok+"' unexpected",'err');queue(function(){STATUS=2})});
@@ -5754,6 +5777,26 @@ var COMPOUND_SH=/^(for|while|until|if|case|fi|done|then|do|else|elif|esac)$/,COM
 function compound(line){
   if(PROFILE.dos)return false;
   return statements([line]).some(function(t){return (CSH?COMPOUND_CSH:COMPOUND_SH).test(firstWord(t))});
+}
+function evalTyped(lines,simple){ /* bash's eval at its own prompt: the interactive shell's parse_and_execute, so its commands run as typed there and their errors are
+  named after the shell with no line number; a syntax error is said the same way, without the line it is in, once the commands before it have run
+  (real trixie, a login shell: eval $'echo a\nfi' prints a, then "-bash: syntax error near unexpected token `fi'"). simple: one line with no compound command */
+  lines=srcJoin(lines);
+  var said=null,cut=lines.length,k;
+  for(k=0;k<lines.length;k++){var oq=openQuote(lines[k]),nw=!oq&&nestWant(lines[k])===')';if(oq||nw)break} /* a quote or ( left open: what follows is read into it, to the end */
+  if(k<lines.length){cut=lastGood(lines,k);said=['bash: unexpected EOF while looking for matching `'+(oq||')')+"'"]}
+  else{
+    SYNSCR++;try{var bad=synCheck(lines)}finally{SYNSCR--}
+    if(bad){cut=lastGood(lines,bad.from);said=bad.msgs.filter(function(m){return !/^(bash: )?syntax error$/.test(m)}).map(function(m){return /^bash: /.test(m)?m:'bash: '+m})} /* a $( )'s own "syntax error" after it is not said */
+    else{
+      var be=treeErr(lines.map(function(l){return /^\s*#/.test(l)?'':l}));
+      if(be&&(be.eof||be.tok)){cut=lastGood(lines,Math.min(be.from,lines.length));said=['bash: syntax error'+(be.eof?': unexpected end of file':" near unexpected token `"+be.tok+"'")]}
+    }
+  }
+  var b=PROFILE.bash&&!DASH;if(b)XLVL++; /* traced one PS4 level deeper, as eval's own */
+  if(!said&&simple)execLine(lines.join('\n'));else if(cut)runCompound(lines.slice(0,cut));
+  if(b)queue(function(){XLVL--},true);
+  if(said)queue(function(){said.forEach(synSay);queue(function(){STATUS=2})});
 }
 function runCompound(lines,chk){ /* typed at the prompt: keeps asking until it is complete. chk: how far synCheck has read them */
   var tree,hj=PROFILE.dos||PROFILE.noUnix?null:hereJoin(lines); /* a here-document's lines are its body, not commands */

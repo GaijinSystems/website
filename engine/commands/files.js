@@ -200,7 +200,8 @@ P.command({names:['cd'],core:true,help:'change directory',
     var t=a[0]||P.st.home,n=P.find(t);
     if(!n||n.type!=='d'||n.prot||!P.may(n,'x')){
       if(P.profile.csh&&!P.profile.perror&&!P.bourne.sh())P.typeLine(t+': '+(!n?'No such file or directory':n.type!=='d'?'Not a directory':'Permission denied'),'err'); /* IRIX's csh: 4.3BSD's dfollow(), perror(dir) */
-      else P.oops('',t,n&&!P.may(n,'x')?{prot:true}:n,t+': bad directory');
+      else if(P.profile.bsd43&&P.bourne.sh())P.typeLine(P.prp()+t+': bad directory','err'); /* 4.3BSD's /bin/sh is V7's: failed(a, baddir) (real 4.3BSD: "s2: /nonexist: bad directory") */
+      else P.oops('',t,n&&!P.may(n,'x')?{prot:true}:n,P.prp()+t+': bad directory');
       P.failed(null);return} /* sh's failed(baddir) and csh's error(): the rest of the line does not run */
     P.st.cwd=P.pathOf(n);
   }});

@@ -1378,7 +1378,7 @@ function Vi(name,S,o){
   return V;
 }
 
-P.command({names:['vi'],path:'/bin',
+P.command({names:['vi'],path:'/bin',noHelpFlag:function(p){return !!p.bash}, /* Debian's vim answers --help itself (vimArgs) */
   man:{what:'the visual editor',syn:'vi [ file ]',desc:[
     'edits a file on the full screen. you are in command mode: i or a to type text and escape to stop. h j k l move, or the arrow keys. x deletes, dd deletes a line, u undoes, and . repeats.',
     '',
@@ -1397,6 +1397,8 @@ P.command({names:['vi'],path:'/bin',
       for(var i=0;i<a.length;i++){var x=a[i];if(x==='--'){f=f.concat(a.slice(i+1));break}if(x==='-R')o.ro=true;else if(x==='-e')o.line=true;else if(x==='-N')o.nocp=true;else if(x==='-C')o.nocp=false;else f.push(x)}
       var va=vimArgs(a);
       if(va.err){['VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)',va.err,'More info with: "vim -h"'].forEach(function(l){P.typeLine(l,'err')});P.status(1);return} /* mainerr() */
+      if(va.no){P.typeLine(va.no,'err');P.queue(function(){P.status(2)});return} /* -g, -A, -H, -F: what this vim was built without, mch_exit(2) */
+      if(va.usage){P.say(VIMUSE);P.queue(function(){P.status(0)});return} /* -h, -? or --help: usage(), on standard output */
       f=va.files;
       if(o.line){vimEx(Vi(f[0],null,o));return}
     }
@@ -1409,6 +1411,9 @@ P.command({names:['vi'],path:'/bin',
     if(P.profile.bash)P.queue(function(){if(V&&V.next&&V.next.k==='ex')vimEx(V,true)}); /* Q */
   }});
 
+var VIMNO={g:'E25: GUI cannot be used: Not enabled at compile time',A:'E800: Arabic cannot be used: Not enabled at compile time',H:'E26: Hebrew cannot be used: Not enabled at compile time',
+  F:'E27: Farsi support has been removed'}; /* vim.tiny's answers to -g, -A, -H and -F, on standard error, status 2 (real trixie) */
+var VIMUSE=["VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)", "", "Usage: vim [arguments] [file ..]       edit specified file(s)", "   or: vim [arguments] -               read text from stdin", "   or: vim [arguments] -t tag          edit file where tag is defined", "", "Arguments:", "   --\t\t\tOnly file names after this", "   -v\t\t\tVi mode (like \"vi\")", "   -e\t\t\tEx mode (like \"ex\")", "   -E\t\t\tImproved Ex mode", "   -s\t\t\tSilent (batch) mode (only for \"ex\")", "   -y\t\t\tEasy mode (like \"evim\", modeless)", "   -R\t\t\tReadonly mode (like \"view\")", "   -Z\t\t\tRestricted mode (like \"rvim\")", "   -m\t\t\tModifications (writing files) not allowed", "   -M\t\t\tModifications in text not allowed", "   -b\t\t\tBinary mode", "   -l\t\t\tLisp mode", "   -C\t\t\tCompatible with Vi: 'compatible'", "   -N\t\t\tNot fully Vi compatible: 'nocompatible'", "   -V[N][fname]\t\tBe verbose [level N] [log messages to fname]", "   -n\t\t\tNo swap file, use memory only", "   -r\t\t\tList swap files and exit", "   -r (with file name)\tRecover crashed session", "   -L\t\t\tSame as -r", "   -T <terminal>\tSet terminal type to <terminal>", "   --not-a-term\t\tSkip warning for input/output not being a terminal", "   --ttyfail\t\tExit if input or output is not a terminal", "   -u <vimrc>\t\tUse <vimrc> instead of any .vimrc", "   --noplugin\t\tDon't load plugin scripts", "   -p[N]\t\tOpen N tab pages (default: one for each file)", "   -o[N]\t\tOpen N windows (default: one for each file)", "   -O[N]\t\tLike -o but split vertically", "   +\t\t\tStart at end of file", "   +<lnum>\t\tStart at line <lnum>", "   --cmd <command>\tExecute <command> before loading any vimrc file", "   -c <command>\t\tExecute <command> after loading the first file", "   -S <session>\t\tSource file <session> after loading the first file", "   -s <scriptin>\tRead Normal mode commands from file <scriptin>", "   -w <scriptout>\tAppend all typed commands to file <scriptout>", "   -W <scriptout>\tWrite all typed commands to file <scriptout>", "   --clean\t\t'nocompatible', Vim defaults, no plugins, no viminfo", "   -h  or  --help\tPrint Help (this message) and exit", "   --version\t\tPrint version information and exit"]; /* vim.tiny's usage(), as trixie's prints it for -h, -? and --help */
 /* vim 9.1's command_line_scan() as trixie's vim.tiny reads the words: the options it does not know, and those whose argument is missing,
    stop it with mainerr() (the whole word quoted, in err); files: the words that are not options or their arguments */
 function vimArgs(a){
@@ -1418,12 +1423,15 @@ function vimArgs(a){
     if(x==='--')return {err:null,files:F.concat(a.slice(i+1))};
     if(x.charAt(0)!=='-'||x==='-'){F.push(x);continue}
     if(x.charAt(1)==='-'){var n=x.slice(2);
-      if(/^(help|version|literal|nofork|not-a-term|ttyfail|clean)$/i.test(n)||/^noplugin/i.test(n))continue;
+      if(/^help$/i.test(n))return {err:null,usage:true,files:F};
+      if(/^(version|literal|nofork|not-a-term|ttyfail|clean)$/i.test(n)||/^noplugin/i.test(n))continue;
       if(/^(cmd|startuptime|log)$/i.test(n)){if(++i>=a.length)return no('Argument missing after: "'+x+'"');continue}
       return no('Unknown option argument: "'+x+'"')}
     for(var j=1;j<x.length;j++){var c=x.charAt(j);
       if(/[cdistTuUwW]/.test(c)){if(j+1<x.length)break;if(++i>=a.length)return no('Argument missing after: "'+x+'"');break}
       if(/[oOp]/.test(c)){while(/\d/.test(x.charAt(j+1)))j++;continue} /* -o3: three windows */
+      if(/[gAHF]/.test(c))return {err:null,no:VIMNO[c],files:F}; /* each stops it where it comes, as -h and an unknown letter do */
+      if(c==='h'||c==='?')return {err:null,usage:true,files:F};
       if(!/[AbCeEfFghHlLmMnNqRrSvVxXyZ?]/.test(c))return no('Unknown option argument: "'+x+'"')}
   }
   return {err:null,files:F};

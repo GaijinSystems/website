@@ -219,7 +219,9 @@ function iputils(a){
       if(stop||c&&tx>=c||P.statusNow()===141)return;
       var left=dl?dl*1000-(performance.now()-t0):Infinity;
       if(left<=0){stop=true;return}
-      return new Promise(function(r){var tm=setTimeout(r,Math.min(iv*1000,left));wake=function(){clearTimeout(tm);r()}}).then(function(){wake=null;if(dl&&performance.now()-t0>=dl*1000)stop=true});
+      if(P.piped())return P.sleep(1).then(wait); /* into a pipe: its reader reads what is there now, and once it has gone the next reply's write gets SIGPIPE (real trixie: ping 127.0.0.1 | head -2, status 141) */
+      return wait();
+      function wait(){if(stop||P.statusNow()===141)return;return new Promise(function(r){var tm=setTimeout(r,Math.min(iv*1000,left));wake=function(){clearTimeout(tm);r()}}).then(function(){wake=null;if(dl&&performance.now()-t0>=dl*1000)stop=true});}
     });
     P.queue(function(){if(!stop&&!(c&&tx>=c)&&P.statusNow()!==141)one(seq+1)});
   }
