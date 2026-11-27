@@ -828,9 +828,9 @@ function ttCanon(s){ /* V7's canon(): the erase character (#) erases a character
   }
   return b.join('');
 }
-var V7ESC=false; /* the line typed last had $\# in it: the shell sees a real $# there */
-function v7Esc(s){V7ESC=/\$\\#/.test(s);return s.replace(/\\([#@])/g,'$1')} /* V7 off the teletype: only canon()'s escape of the erase and kill characters, \# and \@, which reach the
-                                                                          program as # and @ (real V7 under simh, g1-eng/simh/v7/n1.raw: echo $\# x gives "0 x"); # and @ alone are not emulated */
+function v7Esc(s){return s.replace(/\\([#@])|\$#/g,function(m,c){return c||''})} /* V7 off the teletype: only canon()'s escape of the erase and kill characters, \# and \@, which reach the
+  program as # and @ (real V7 under simh, g1-eng/simh/v7/n1.raw: echo $\# x gives "0 x"), and a $# typed as it is, whose # (the erase character) takes
+  the $ away, so that the program never sees either (real: echo $# prints an empty line); other # and @ are not emulated */
 function ttLine(s){return TELE.on?ttCanon(s):V7M?v7Esc(s):s} /* a typed line as the terminal driver hands it over */
 /* its sounds, made here (no recordings), only once sound is on and the visitor has touched a key: autoplay rules */
 function ttNoise(c,t,freq,q,vol,len,rate){
@@ -2196,7 +2196,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   fold:PROFILE.fold,stdin:function(){return STDIN},input:input,zeroDev:zeroDev,zeroFlow:zeroFlow,readLine:readLine,endRead:endRead,text:textOf,bytes:fileBytes,joined:joinLines,lines:splitLines,detab:detab,shQuote:shQuote,canWrite:canWrite,mayAlter:mayAlter,mayChmod:mayChmod,mayPut:function(dir){return mayPut(pathOf(dir),dir)},isImmutable:isImmutable,immutable:immutable,notPermitted:notPermitted,writeFile:writeFile,
   prefixed:function(next){if(next){PFXNEXT=Object.create(null);next.forEach(function(k){PFXNEXT[k]=true})}return PFXNOW?Object.keys(PFXNOW):[]}, /* the names a NAME=value before this command set for it alone; next: those of the command it runs in its place */
   lastArg:function(v){if(v!==undefined)BLAST=String(v);return BLAST}, /* bash's $_, which a bash -c starts with and leaves behind */
-  status:function(n,sig){STATUS=n;SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */bashAt:function(){return bashAt()},bashPre:function(){return DASH?'bash: ':bashAt()}, /* the start of a command's error: bash: under dash, else as bashAt */lastStatus:function(){return PREV},trapStatus:function(){var t=TRAPST[TRAPST.length-1];return t&&t.sh===SHID?t.st:null},globRe:globRe,glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */inScript:function(){return SCRIPTS>0},scriptAt:function(){return SCRLN&&SCRIPTS?{name:SCRLN.name,ln:SCRLN.ln}:null},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
+  status:function(n,sig){STATUS=n;SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */bashAt:function(){return bashAt()},bashPre:function(){return DASH?'bash: ':bashAt()}, /* the start of a command's error: bash: under dash, else as bashAt */lastStatus:function(){return PREV},trapStatus:function(){var t=TRAPST[TRAPST.length-1];return t&&t.sh===SHID&&t.bare?t.st:null},globRe:globRe,glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */inScript:function(){return SCRIPTS>0},scriptAt:function(){return SCRLN&&SCRIPTS?{name:SCRLN.name,ln:SCRLN.ln}:null},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
   args:function(a){if(a)ARGS=a;return ARGS},baud:function(b){if(b!==undefined)BAUD=b;return BAUD},teletype:function(){return TELE.on?TELE:null}, /* the Teletype Model 33's line: lcase, speed */
   teletypeMode:function(on){ /* the teletype command: null where it is not offered; on or off, remembered in this browser */
     if(!TELE.ok)return null;
@@ -3187,13 +3187,14 @@ function intTrap(){ /* what the shell reading now does with SIGINT: undefined (d
   if(!PROFILE.bash||CSH)return undefined;
   var t=TRAPS[2];return TRAPS.sub&&t?undefined:t;
 }
-var TRAPST=[]; /* the $? each running trap started with, and the shell it runs in: a bare exit in a trap exits with it (bash's and dash's exit) */
+var TRAPST=[]; /* the $? each running trap started with, and the shell it runs in: a bare exit in a trap exits with it (dash's exit in any trap, bash's only in its EXIT trap; in
+   bash's others it is the last command's, real trixie: bash -c 'trap "false; exit" USR1; kill -USR1 $$' is 1, dash's 0, bs2f-ed/real) */
 function kwAlone(s){return /(^|[;&|]\s*)(fi|then|else|elif|do|done|esac)(?=[\s;&|)<>]|$)/.test(s)} /* a reserved word where a command starts: a syntax error once the line is read as the shell reads one */
 function trapRun(cmd,keep,here,what){ /* in a step: a trap's command, run by the shell as a line of its own (bash's parse_and_execute: one level deeper for set -x);
                                $? as it was, after it (keep: false, what the command leaves; 'exit', what an exit in it gave). Its errors count its own
                                lines from 1, as a string the shell evaluates (bash: "bash: line 1:", dash: "dash: 1:"); here: bash's DEBUG and ERR traps,
                                which say the line of the script they ran at */
-  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH,at=SCRLN,dat=DAT;TRAPRUN++;if(b)XLVL++;TRAPST.push({st:st,sh:SHID});
+  var st=STATUS,sl=SIGLIVE,b=PROFILE.bash&&!DASH,at=SCRLN,dat=DAT;TRAPRUN++;if(b)XLVL++;TRAPST.push({st:st,sh:SHID,bare:!b||what==='exit trap'});
   if(!here){if(SCRLN)SCRLN={name:SCRLN.name,ln:1,c:SCRLN.c,sub:SCRLN.sub};if(DASH)DAT=1}
   if(!here&&(cmd.indexOf('\n')>=0||kwAlone(cmd))){var tn=SCRLN&&SCRIPTS?SCRLN.name:DASH?'sh':'bash';runScript(strLines(cmd),undefined,b?{name:tn,syn:tn+': '+(what||'trap')}:{name:tn})} /* one over lines, or a reserved word where a command starts (trap fi EXIT): read as a script is, "bash: line 2:"; its syntax errors "bash: exit trap: line 1:" (parse_and_execute's name for it) */
   else execLine(PROFILE.bash&&!CSH?dollarParen(cmd):cmd); /* bash and dash read $( ) and $(( )) in it as they read a typed line */
@@ -3615,7 +3616,7 @@ function setAsg(m,decl){ /* do the assignment asgOf found: name=v, and bash's na
   var n=m[1],i=m[2],v=m[4],app=m[3]==='+',k;
   if(bashy()&&NREF[n]!==undefined){ /* a nameref: what is set is the variable it names; one that names none yet is given its name */
     if(NREF[n]===''&&i===undefined&&!app&&v.charAt(0)!==AMARK){ /* the name it is given must be one (real trixie: declare -n r; r='x[' says "`x[': not a valid identifier", status 1, and the rest of the line is not run) */
-      if(!/^[A-Za-z_]\w*(\[[^\]]*\])?$/.test(v)){typeLine(bashAt()+'`'+v+"': not a valid identifier",'err');ASGCIRC=true;return false}
+      if(!/^[A-Za-z_]\w*(\[[^\]]+\])?$/.test(v)){typeLine(bashAt()+'`'+v+"': not a valid identifier",'err');ASGCIRC=true;return false}
       NREF[n]=v;return true;
     }
     var nt=nref(n);
@@ -3721,8 +3722,6 @@ function envOf(k){
   }
   if(k==='-'&&BRACESH())return IRX?v7Dash():DSH; /* the Bourne shell's $-: V7's and 4.3BSD's as options() last made it (none at the start; after set -x "xs", set - "s", set -u "su": real
                                                       V7 and 4.3BSD under simh); SVR3's as the flags are now (IRIX 4.0.5 sh -c: "s", then "su", and set +u "s" again) */
-  if(V7M&&k==='#'&&!SCRIPTS&&!V7ESC&&!TELE.on)return ''; /* V7's $# typed at the terminal: # is the terminal's erase character, so the $ goes and the shell never sees it (typed $\#, the escaped #, it does: V7ESC; the teletype's canon() erases for itself) (real V7 under simh:
-                                           echo $# prints an empty line). In a script or an sh -c string it is the count (real: sh s a b c "3", sh -c '...' a b c "2", after set a b "2") */
   if(k==='#')return String(Math.max(0,ARGS.length-1));
   if(k.charAt(0)==='#')return String((k==='#argv'?ARGS.slice(1).join(' ').split(/\s+/).filter(Boolean):wordsOf(k.slice(1))).length); /* csh: $#name, how many words */
   if(k==='*')return ARGS.slice(1).join(' ');
@@ -4017,7 +4016,8 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
       if(w==='!')neg=!neg;else timed=w;
       st.raw=st.src='';w=null;return;
     }
-    if(redir){w=unguard(w);if(redir==='<<<')st.here=w;else if(redir==='<'){st.in=w;st.hd=undefined}else if(redir==='n<'){}else if(redir==='n>'||redir==='n>>')st.mk.push({f:w,app:redir==='n>>'});else if(redir==='2>'||redir==='2>>'){st.err=w;st.errApp=redir==='2>>';st.e2o=false;if(st.glass)st.glassOld=true}else{st.out=w;st.app=redir==='>>';st.glass=false}redir=null}
+    if(redir){w=unguard(w);if(CSH&&!st.amb){if(redir==='<'&&(piped||st.in!==null||st.hd!==undefined))st.amb='Ambiguous input redirect.';else if((redir==='>'||redir==='>>')&&st.out!==null)st.amb='Ambiguous output redirect.'} /* csh: a second <, a < into a stage a pipe feeds, a second > (4.3BSD's syn3) */
+      if(redir==='<<<')st.here=w;else if(redir==='<'){st.in=w;st.hd=undefined}else if(redir==='n<'){}else if(redir==='n>'||redir==='n>>')st.mk.push({f:w,app:redir==='n>>'});else if(redir==='2>'||redir==='2>>'){st.err=w;st.errApp=redir==='2>>';st.e2o=false;if(st.glass)st.glassOld=true}else{st.out=w;st.app=redir==='>>';st.glass=false}redir=null}
     else if(quoted&&!CSH&&/[\uE013\uE014]/.test(w)){if(w!==QNONE)w.split(QSEP).forEach(function(x){st.words.push(unguard(x))})} /* "${x[@]}": a word for each element, and none for none */
     else if(quoted||PROFILE.dos)st.words.push(unguard(w));
     else w.split(fromVar?/\s+/:/\0/).filter(function(x){return (x||!fromVar)&&!(x.indexOf('\uE010')>=0&&unguard(x)==='')}).forEach(function(x){ /* empty backtick output is no word at all */
@@ -4034,6 +4034,8 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
   function endStage(tok){
     endWord();
     if(redir&&!PROFILE.dos)throw {syntax:tok,redir:true}; /* echo a > : a redirection with no name */
+    if(CSH&&(st.amb||tok==='|'&&st.out!==null&&!st.pipeBoth))throw {syntax:tok,cond:[st.amb||'Ambiguous output redirect.']}; /* csh: echo c > f | cat, a > in a stage that a pipe takes the output of
+      (|& does not count it: syn3's (flags & POUT) && (flags & PERR) == 0), and the others above: nothing on the line runs (real 4.3BSD under simh: bs2f-ed/simh/c1.out) */
     if(CSH&&!st.words.length&&st.sub===undefined&&(st.in!==null||st.out!==null)){
       if(!/\S/.test(st.src))throw {syntax:tok}; /* > f, or echo a &> f: a redirection with no command (4.3BSD's syn3) */
       st.in=st.out=null; /* $empty > f: no command once the words are made, and csh does nothing at all */
@@ -4091,12 +4093,12 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
     if(two==='&&'||two==='||'){endList(two);i+=2;continue}
     if(ch==='|'){
       if(blank())throw {syntax:'|'}; /* | echo: no command before it */
-      if((CSH||bashy())&&two==='|&'){st.both=true;i++} /* |&: the errors go down the pipe too */
+      if((CSH||bashy())&&two==='|&'){st.both=true;st.pipeBoth=true;i++} /* |&: the errors go down the pipe too */
       endStage('|');piped=true;i++;continue;
     }
     if(bashy()&&two==='&>'){endWord();redir=s.charAt(i+2)==='>'?'>>':'>';st.both=true;st.glass=false;i+=redir.length+1;continue} /* &> f, &>> f: errors and all */
     if(ch==='&'){if(blank())throw {syntax:'&'};endList(null);i++;continue} /* no background here: it just runs, and what follows is a command of its own */
-    if(two==='<<'&&s.charAt(i+2)===HDM){endWord();var hn=/^\d+/.exec(s.slice(i+3))[0];st.hd=+hn;st.in=null;i+=3+hn.length;continue} /* a here-document hereJoin took the body of */
+    if(two==='<<'&&s.charAt(i+2)===HDM){endWord();if(CSH&&!st.amb&&(piped||st.in!==null||st.hd!==undefined))st.amb='Ambiguous input redirect.';var hn=/^\d+/.exec(s.slice(i+3))[0];st.hd=+hn;st.in=null;i+=3+hn.length;continue} /* a here-document hereJoin took the body of */
     if(ch==='>'||ch==='<'){
       var fd=!CSH&&w!==null&&!quoted&&!fromVar&&/^\d$/.test(w)?w:null; /* sh: 2> names a file descriptor, not an argument. csh has no such thing */
       if(fd!==null){w=null;st.raw=st.raw.slice(0,-1);st.src=st.src.slice(0,-1)}
@@ -5260,7 +5262,7 @@ function shellSignal(n,group){ /* kill $$, or kill 0 (its process group: with no
     if(!TRAPS[n])return;
     if(TRAPRUN>=TRAPMAX){deepSay();return} /* a trap that signals its own shell again and again: real bash nests each one deeper until it crashes (trixie: 1000 deep is fine, 5000 is SIGSEGV) */
     queue(function(){return sleep(0)}); /* a step of its own, after a pause, so that ^C can reach a trap that keeps signalling its own shell */
-    queue(function(){if(TRAPS[n])trapRun(TRAPS[n])}); /* the trap as it is when it runs (bash's run_pending_traps) */
+    queue(function(){if(TRAPS[n])trapRun(TRAPS[n],'exit')}); /* the trap as it is when it runs (bash's run_pending_traps); an exit in it ends the shell with its status (real trixie: bash -c 'trap "exit 4" USR1; kill -USR1 $$' is 4) */
     return;
   }
   if(SCRIPTS&&!group&&!SUB&&!ASIDE&&sigDo(n)==='end'){ /* kill $$ in a script: its own shell is that process, which sets nothing aside and dies; the shell that ran it says how (pjwait), status 0200+n */
@@ -5354,18 +5356,19 @@ function subPipe(s,then){ /* substitute, but in bash each command of a pipeline 
 function execLine(line){ /* a whole command line: aliases, and any number of commands */
   splitCmds(line).forEach(function(seg){unaliased(seg,execSeg)});
 }
-function flatSubs(line){ /* the line with each `...`, $(...) and $((...)) as one word x, and what was in each $( ): bash reads that as it reads the line */
-  var o='',inner=[],sq=false,dq=false,j;
+function flatSubs(line){ /* the line with each `...`, $(...) and $((...)) as one word x, and what was in each $( ) (inner) and each `...` (ticks, its \ quoting
+                             undone): bash reads a $( ) as it reads the line, dash a `...` too */
+  var o='',inner=[],ticks=[],sq=false,dq=false,j;
   for(var i=0;i<line.length;i++){
     var c=line.charAt(i);
     if(c==='\\'&&!sq){o+=line.substr(i,2);i++;continue}
     if(c==="'"&&!dq)sq=!sq;
     else if(c==='"'&&!sq)dq=!dq;
-    else if(!sq&&c==='`'&&(j=tickEnd(line,i))>0){o+='x';i=j;continue}
+    else if(!sq&&c==='`'&&(j=tickEnd(line,i))>0){ticks.push(line.slice(i+1,j).replace(/\\([\\`$])/g,'$1'));o+='x';i=j;continue}
     else if(!sq&&c==='$'&&line.charAt(i+1)==='('&&(j=parenEnd(line,i+1))>0){if(line.charAt(i+2)!=='(')inner.push(line.slice(i+2,j));o+='x';i=j;continue}
     o+=c;
   }
-  return {flat:o,inner:inner};
+  return {flat:o,inner:inner,ticks:ticks};
 }
 function synCheck(lines,last){ /* the first syntax error in lines, read as the shell reads them: a whole line (and a whole compound command) before it runs any of it.
                                   {at: the line, msgs:[...]}, or null. last: only the last line is new; {n,inCase,here}, where the check of
@@ -5391,6 +5394,9 @@ function synCheck(lines,last){ /* the first syntax error in lines, read as the s
   function lineError(line){
     var f=flatSubs(line),bad=null,km;
     if(PROFILE.bash)f.inner.some(function(x){if(SYNSCR&&x.indexOf('\n')>=0)return false;var r=lineError(x),k=r?null:treeBad(x.split('\n'));if(k)r=[k.tok==='end'?"bash: syntax error near unexpected token `)'":syntaxError(k.tok)];if(r)bad=SYNSCR||DASH?[r[0]]:[r[0],'bash: syntax error'];return r}); /* $(if): bash reads a $( ) as it reads the line. "bash: syntax error" after it only at bash's prompt (real trixie: a script, bash -c and eval say the error and the line; dash says the one line) */
+    if(bad)return bad;
+    if(DASH)f.ticks.some(function(x){var r=dashTickBad(x);if(r){bad=[(SCRLN&&SCRIPTS?SCRLN.name:'sh')+': '+r.ln+': '+r.msg];bad.tick=true}return r}); /* dash reads a `command` with the line, so none of the line runs; its error is
+      numbered by the line inside the `command` (real trixie: dash -c 'echo a; x=`for`' says only "dash: 1: Syntax error: Bad for loop variable") */
     if(bad)return bad;
     var brace=false; /* a { that was a word of a command (echo {, dash's function f {): a } after it on the line is unexpected */
     statements([f.flat]).some(function(t){
@@ -5426,9 +5432,43 @@ function treeBad(L){ /* a compound command that does not read: {tok: the keyword
   try{parseTree(L)}catch(e){if(e===MORE)return {tok:'end'};var k=/`(\w+)' unexpected/.exec(e&&e.message||'');if(k)return {tok:k[1]}}
   return null;
 }
+function dashTickBad(t){ /* dash: why the `command` t does not read, as dash reads it with the line it is in: {ln: the line in it, msg}, or null. A word that
+  ends a list (then, fi, ) and the like) where a command could end ends dash's `command` there, with no error (parser.c parsebackq: list(), then for the old
+  style no check of what follows); that is left to when it runs (real trixie dash: real/d1.out, d2.out) */
+  var L=t.split('\n'),J=t,bad,te,k,m;
+  function ends(tok){ /* tok ends the list where it is first found with a whole command before it */
+    if(!/^(\)|then|else|elif|fi|do|done|esac|\}|;;)$/.test(tok||''))return false;
+    var re=new RegExp(tok.replace(/[)}]/,'\\$&')+(/\w$/.test(tok)?'\\b':''),'g'),x;
+    while((x=re.exec(J))){var P=J.slice(0,x.index).split('\n');if(!/\S/.test(P.join(''))||!openQuote(P.join('\n'))&&!synCheck(P)&&!treeErr(P))return true}
+    return false;
+  }
+  function eof(w0){ /* the end of file came first, and what dash wanted then */
+    var w=cw!==null?cw:w0||nestWant(F)||''; /* ( and f() { left open: their ) or } */
+    if(cw===null&&/(^|[;&|(\n]\s*)for\s+\S+\s+in\b/.test(F)&&!/(^|[;\s])do(\s|$)/.test(F))w=''; /* for i in a: dash says only the end of file */
+    return {ln:L.length,msg:'Syntax error: end of file unexpected'+(w?' (expecting '+(w==='word'?w:'"'+w+'"')+')':'')};
+  }
+  if(openQuote(t))return {ln:L.length,msg:'Syntax error: Unterminated quoted string'};
+  var F=L.map(function(l){return flatSubs(l).flat}).join('\n'),cs=/(^|[;&|(\n]\s*)case(\s+\S+)?(\s+in\b)?([\s\S]*)$/.exec(F),cw=null;
+  if(cs)cw=!cs[2]?'word':!cs[3]?'in':/^\s*$/.test(cs[4])?')':/\besac\b/.test(cs[4])?null:!/;;/.test(cs[4])&&/\)/.test(cs[4])?';;':null; /* case, case a, case a in, case a in a) echo: what dash wants next */
+  if((bad=synCheck(L))){
+    m=bad.msgs[0];if(bad.msgs.tick&&(k=/^\S+: (\d+): ([\s\S]*)$/.exec(m)))return {ln:+k[1],msg:k[2]};
+    if(ends((/`([^']+)'|"([^"]+)" unexpected/.exec(m)||[]).slice(1).join('')))return null;
+    m=dashSyn(m.replace(/^\S+: \d+: /,''));
+    if(bad.at===L.length-1&&/^Syntax error: (newline|end of file) unexpected$/.test(m))return eof(); /* echo > at its end: the end of file, not a newline */
+    return {ln:bad.at+1,msg:m};
+  }
+  for(k=0;k<L.length;k++)if(statements([flatSubs(L[k]).flat]).some(function(c){var w=rawWords(c);while(/^(if|then|else|elif|do|while|until|!|\{|\()$/.test(w[0]))w.shift();return w[0]==='for'&&!/^[A-Za-z_]\w*$/.test(w[1]||'')}))
+    return {ln:k+1,msg:'Syntax error: Bad for loop variable'}; /* for and no name after it */
+  if(/(&&|\|\||(^|[;&|(]|&&|\|\|)\s*!)\s*$/.test(flatSubs(L[L.length-1]).flat))return {ln:L.length,msg:'Syntax error: end of file unexpected'}; /* echo a &&, a ! and nothing after them */
+  te=treeErr(L.map(function(l){return /^\s*#/.test(l)?'':l}));
+  if(te&&te.eof||cw!==null&&!(te&&te.tok))return eof(te&&te.want);
+  if(!te||!te.tok||ends(te.tok))return null; /* where a command could end: the `command` ends there */
+  DWANT=te.want||'';WANT='';
+  return {ln:te.ln+1,msg:dashSyn("near unexpected token `"+te.tok+"'")};
+}
 function subBad(t){ /* bash: what it says when a `command` does not read (it reads it only as it runs it): its lines, or null */
   var L=t.split('\n'),at=SCRLN&&SCRIPTS,base=at?SCRLN.ln:1,pre=(at?SCRLN.name+': ':bashMe())+'command substitution: line ',q=openQuote(t),bad,k;
-  if(DASH){ /* dash reads a `command` as it reads the line, with lines of its own counted from 1, and its error is the line's: name: N: Syntax error (real trixie: dash s, with x=`if then` on line 5: "s: 1: Syntax error: "then" unexpected") */
+  if(DASH){WANT=DWANT=''; /* (nothing an earlier command left there) dash reads a `command` as it reads the line, with lines of its own counted from 1, and its error is the line's: name: N: Syntax error (real trixie: dash s, with x=`if then` on line 5: "s: 1: Syntax error: "then" unexpected") */
     var dn=(at?SCRLN.name:'sh')+': ';
     if(q)return [dn+L.length+': Syntax error: Unterminated quoted string'];
     if((bad=synCheck(L)))return [dn+(bad.at+1)+': '+dashSyn(bad.msgs[0].replace(/^\S+: \d+: /,''))];
@@ -6011,7 +6051,7 @@ function runScript(lines,args,dot,cstr){ /* a script: a tree of statements, insi
   if(bad){ /* the lines before it run, up to the last whole command before it; then the script ends there (bash and V7: status 2; csh's error() seeks to the end, status 1) */
     var at=bad.at+1+base,said=bad.msgs.map(function(m){
       if(CSH)return m;
-      if(DASH)return name+': '+at+': '+dashSyn(m.replace(/^\S+: \d+: /,''));
+      if(DASH)return bad.msgs.tick?name+': '+m.replace(/^\S+: /,''):name+': '+at+': '+dashSyn(m.replace(/^\S+: \d+: /,'')); /* a `command`'s: its own line in it */
       if(PROFILE.bash)return syn+': line '+at+': '+m.replace(/^bash: /,'');
       return name+': '+m.replace(/^syntax error/,'syntax error at line '+at);
     });
@@ -6181,10 +6221,9 @@ function runCompound(lines,chk){ /* typed at the prompt: keeps asking until it i
     if(e!==MORE){synSay(e.message);return}
     var w0=CSH&&lines.length===1&&statements(lines)[0]||'';
     if(/^while\b/.test(w0)&&PH.cshWhileRead&&!PH.cshWhileRead(w0.replace(/^while/,'')))return; /* csh: an error in the expression, before the loop is read */
-    var esc=V7ESC;
     ask(CSH?'? ':'> ',function(l){
       if(l===null)return;
-      SHLINE++;if(esc)V7ESC=true; /* V7: a $\# typed on any line of the command counts once it runs */
+      SHLINE++;
       var n=lines.length-1; /* do echo "g, then h": one line, with the newline in the quote */
       chk=chk||{n:0,inCase:0,here:[]};
       var oq=!CSH&&(chk.q!==undefined?chk.q:openQuote(lines[n])); /* what synCheck saw the line before leave open */
@@ -6734,8 +6773,8 @@ function nest(g){ /* runs arith's parser, whose functions each yield the one the
 }
 var SHLINE=0; /* the lines the shell has read from the terminal: bash's line number */
 function nextLine(then,p){ /* the rest of the command on a > line (p: another prompt): then(it, or null at ^D). ^C: bash just gives a new prompt */
-  var g=GEN,l,esc;
-  queue(function(){esc=V7ESC;return readLine(p===undefined?'> ':p).then(function(x){l=x;if(x!==null)SHLINE++;if(esc)V7ESC=true})}); /* V7: a $\# typed on any line of the command counts once it runs */
+  var g=GEN,l;
+  queue(function(){return readLine(p===undefined?'> ':p).then(function(x){l=x;if(x!==null)SHLINE++})});
   queue(function(){if(g!==GEN)nextPrompt();else then(l)},true);
 }
 function synOn(line,msg){ /* V7's and 4.3BSD's sh after a syntax error at the terminal: what is left of the line after the token it did not expect is

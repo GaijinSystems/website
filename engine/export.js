@@ -29,8 +29,9 @@ function bytesOf(n){ /* a file's bytes, or null when the machine keeps only its 
   return utf8(PH.bytes(n));
 }
 function table(path){ /* name -> [id, group id] from /etc/passwd or /etc/group, where the machine has one */
-  var n=PH.find(path,true),T=Object.create(null);
-  if(n&&!n.bin)PH.colonRows(path).forEach(function(f){if(f.length>3&&/^\d+$/.test(f[2]))T[f[0]]=[+f[2],+f[3]]}); /* not one a program was copied over */
+  var n=PH.find(path,true),T=Object.create(null),pw=path==='/etc/passwd';
+  function id(x){return /^\d+$/.test(x)&&+x<=4294967295} /* glibc's: a row whose id (and a user's group id) is not one that fits in 32 bits is not there (real trixie: id says no such user) */
+  if(n&&!n.bin)PH.colonRows(path).forEach(function(f){if(f.length>3&&id(f[2])&&(!pw||id(f[3])))T[f[0]]=[+f[2],+f[3]]}); /* not one a program was copied over */
   return T;
 }
 
@@ -58,7 +59,7 @@ function field(h,at,len,b){h.set(b.subarray(0,len),at)}
 function octal(h,at,len,v){ /* octal digits and their NUL, left as it is (with no room for the NUL, the whole field, which tar reads too); a number
                                  too big for that in base 256 (the top bit of the first byte set, then the number big-endian), as GNU tar writes
                                  and reads one (a uid over 16777215) */
-  v=Math.max(0,Math.floor(v));var o=v.toString(8);
+  v=isFinite(v)?Math.min(Math.max(0,Math.floor(v)),9007199254740991):0;var o=v.toString(8); /* a whole number that is exact here and fits the field, never text such as NaN */
   if(o.length<=len){field(h,at,len,latin(o.padStart(len-1,'0')));return}
   for(var i=at+len-1;i>at;i--){h[i]=v%256;v=Math.floor(v/256)}
   h[at]=128;
