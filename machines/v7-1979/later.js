@@ -49,6 +49,14 @@ function mark(){
     });
   })(P.root,0);
 }
+/* SET-UP's FILES key (engine/export.js) asks here for a file's bytes: a binary of ours is what aout.js keeps, or, after a reload and
+   before any program has run (aout.js not loaded yet), what the browser keeps; undefined for any other file, which it reads itself */
+P.exportBytes=function(n){
+  if(!n.bin||!ours(n))return undefined;
+  if(P.v7aout)return P.v7aout.host.content(n);
+  var s=P.saved(n.store);if(typeof s!=='string')return null;
+  s=atob(s);var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b;
+};
 P.setup(function(){
   setTimeout(mark,0);
   var cp=P.cmds.cp;

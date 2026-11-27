@@ -17,11 +17,9 @@ function latin(s){var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]
 function utf8(s){return /[^\x00-\x7f]/.test(s)?new TextEncoder().encode(s):latin(s)}
 function bytesOf(n){ /* a file's bytes, or null when the machine keeps only its size */
   if(typeof n.raw==='string')return latin(n.raw); /* what a program wrote, a byte a character */
+  /* a file the machine keeps its own way (V7's a.out, as base64: examples/v7-1979/later.js): its bytes, or null; undefined for any other */
+  if(PH.exportBytes){var own=PH.exportBytes(n);if(own!==undefined)return own}
   if(n.bin){
-    if(typeof n.store==='string'&&n.store.indexOf('v7-aout/')===0&&n.body==null){ /* V7: what cc and ld made, kept as base64 (examples/v7-1979/aout.js) */
-      if(PH.v7aout)return PH.v7aout.host.content(n);
-      var s=PH.saved(n.store);return typeof s==='string'?latin(atob(s)):null; /* after a reload, before any program has run */
-    }
     var B=Array.isArray(n.body)?n.body:null;
     if(!B)return null;
     if(B.length===1){var b=B[0];return latin(typeof b==='string'?b:String(b[0]))} /* a program kept with its bytes as its one line (CP/M, MS-DOS) */
