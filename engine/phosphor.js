@@ -988,12 +988,18 @@ function vtLine(s,old,col,data){
     else if(y==='K'){if(P[0]===0)L.length=Math.min(L.length,col);else if(P[0]===1){for(var e=0;e<=col&&e<L.length;e++)L[e]={c:' ',k:'',p:''}}else if(P[0]===2)L.length=0}
     else if(y==='J'&&(P[0]===2||P[0]===3||!P[0]&&homed))clear();
   }
-  function str(osc){ /* OSC (ended by BEL or ST), DCS, SOS, PM, APC (by ST): nothing shows */
+  function str(osc,keep){ /* OSC (ended by BEL or ST), DCS, SOS, PM, APC (by ST): nothing shows. keep: an OSC or DCS, whose text xterm keeps, and so
+                            takes Linux's console palette sequences, ESC ] R and ESC ] P nrrggbb, as ended by the character after them, which shows, with
+                            a bell for the error (xterm-398 charproc.c brokenLinuxOSC, on by default where xterm is built for Linux; illegal_parse) */
+    var n=0,f='';
     while(++i<s.length){
       var yc=s.charCodeAt(i);
+      if(keep&&(f==='R'||f==='P'&&n>7)){bell();i--;return}
       if(yc===7&&osc||yc===0x18)return;if(yc===0x1a){put(sub);return}
       if(yc===0x1b){if(s.charAt(i+1)!=='\\')i--;else i++;return}
+      if(keep){if(!n)f=s.charAt(i);n++}
     }
+    if(keep&&(f==='R'||f==='P'&&n>7))bell(); /* what comes next (the prompt) ends it */
   }
   function esc(){
     while(++i<s.length){
@@ -1002,7 +1008,7 @@ function vtLine(s,old,col,data){
       if(c===0x1b)continue;
       if(c<0x20){ctl(c);continue}
       if(x==='['){csi();return}
-      if(/[\]PX^_]/.test(x)){str(x===']');return}
+      if(/[\]PX^_]/.test(x)){str(x===']',x===']'||x==='P');return}
       var it='';while(c>=0x20&&c<=0x2f&&i<s.length){it+=x;x=s.charAt(++i);c=s.charCodeAt(i)}
       if(i>=s.length)return;
       if(it==='('||it===')')G[it==='('?0:1]=x;
@@ -2980,7 +2986,8 @@ var SVCMDS={
    reading (shellparam.optoff), which set --, shift and a function start afresh; its errors have no name, and OPTERR is nothing to it. An
    assignment to OPTIND, its own value too, starts either from that value. Each shell starts with OPTIND=1 (GO.gone: unset OPTIND) */
 var GO={set:0,gone:false,b:null,d:new WeakMap()};
-function optSet(n){if(n==='OPTIND'){GO.set++;GO.gone=false}} /* bash's sv_optind, dash's getoptsreset */
+function optSet(n){if(n==='OPTIND'){GO.set++;GO.gone=false}if(PH.assigned)PH.assigned(n)} /* bash's sv_optind, dash's getoptsreset; PH.assigned: the machine's set -a, which exports each name given a value */
+function dashOptind(v,who){if(!/^\s*\+?\d+\s*$/.test(v)||+v>2147483647)throw {arith:(who||'')+'Illegal number: '+v,st:2,quit:true}} /* dash's getoptsreset takes number(): digits, blanks around them, no sign but + (real trixie dash 0.5.12, g7-eng/real/o4.out, o5.out) */
 function bashGetopts(w){
   var name=w[2],st=0,c='?',arg;
   if(!DASH&&w.length>1&&bashHelpOpt('getopts',w[1]))return;
@@ -3016,17 +3023,19 @@ function bashGetopts(w){
   }
   else{
     var B=GO.b;
-    if(!B||B.set!==GO.set||B.v!==ok){var n=/^\s*-?\d+\s*$/.test(oi)?parseInt(oi,10):0;B=GO.b={ind:n<0||n===1?0:n,nc:0,set:GO.set}}
-    var argv=[ARGS[0]||'bash'].concat(av),argc=argv.length,ind=B.ind,nc=B.nc,eof=false,word;
+    if(!B||B.set!==GO.set||B.v!==ok){var n=/^\s*-?\d+\s*$/.test(oi)?parseInt(oi,10):0;B=GO.b={ind:n<0||n===1?0:n,nc:B?B.nc:0,cur:B?B.cur:0,set:GO.set}} /* getopts_reset: a new OPTIND but the same place in the word it was reading
+      (nextchar, sh_curopt), unless it is 1 or less: OPTIND=2 after -a of -abc gives b (real trixie bash 5.2.37, g7-eng/real/o.out) */
+    var argv=[ARGS[0]||'bash'].concat(av),argc=argv.length,ind=B.ind,nc=B.nc,cur=B.cur||ind,eof=false,word;
+    if(nc&&!(argv[cur]&&nc<argv[cur].length))nc=0;
     var say=!quiet&&!(has(ENV,'OPTERR')&&ENV.OPTERR!==''&&!(parseInt(ENV.OPTERR,10)||0));
     if(ind>=argc||ind<0){ind=argc;eof=true}
     else{
       if(ind===0){ind=1;nc=0}
-      if(!nc){var t2=argv[ind];if(t2===undefined)eof=true;else if(t2==='--'){ind++;eof=true}else if(t2.charAt(0)!=='-'||t2.length===1)eof=true;else nc=1}
+      if(!nc){var t2=argv[ind];if(t2===undefined)eof=true;else if(t2==='--'){ind++;eof=true}else if(t2.charAt(0)!=='-'||t2.length===1)eof=true;else{nc=1;cur=ind}}
     }
-    if(eof){st=1;arg=null}
+    if(eof){st=1;arg=null;nc=0}
     else{
-      word=argv[ind];c=word.charAt(nc++);
+      word=argv[cur];c=word.charAt(nc++);
       if(nc>=word.length){ind++;nc=0}
       var spec=quiet?opts.slice(1):opts,k=spec.indexOf(c);
       if(k<0||c===':'){if(say)typeLine(argv[0]+': illegal option -- '+c,'err');arg=quiet?c:null;c='?'}
@@ -3038,7 +3047,7 @@ function bashGetopts(w){
       }
       else arg=null;
     }
-    B.ind=ind;B.nc=nc;ENV.OPTIND=B.v=String(ind);
+    B.ind=ind;B.nc=nc;B.cur=cur;ENV.OPTIND=B.v=String(ind);
   }
   if(arg===null)delete ENV.OPTARG;else if(arg!==undefined)ENV.OPTARG=arg;
   if(!/^[A-Za-z_]\w*$/.test(name)){typeLine(bashAt()+'getopts: '+(DASH?name+': bad variable name':'`'+name+"': not a valid identifier"),'err');st=DASH?2:1}
@@ -3384,7 +3393,7 @@ function runCmd(s,words,src){
     else if(n&&isScript(n)&&may(n,'r')&&PH.scriptFile&&PH.scriptFile(n,words))return; /* a script the machine runs itself (Debian's /etc/init.d): PH.scriptFile(node, words) says whether it did */
     else if(n&&isScript(n)&&!may(n,'r')){noRead(word,textOf(n));return} /* x but not r: the kernel runs it, and the shell that is to read it cannot */
     else if(n&&isScript(n)&&!V7M&&hashBang(textOf(n),word,words))return; /* #!/usr/bin/perl and the like: the kernel runs the program it names, with the script's name */
-    else if(n&&isScript(n)){var T=textOf(n),back=keep();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();var ssh=scriptSh(T)||(B43&&CSH?((T[0]||'').charAt(0)==='#'?'csh':'sh'):null);if(B43&&(ssh||(CSH?'csh':'sh'))==='csh')cshKid(function(){runScript(T,words.slice())});else runAs(ssh,function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell; with no #!, csh runs a script with sh unless its first character is a # (sh.exec.c
+    else if(n&&isScript(n)){var T=textOf(n),back=keep();procVars();if(PH.bashLevel&&(scriptSh(T)||(DASH?'sh':'bash'))==='bash')PH.bashLevel();var ssh=scriptSh(T)||(B43&&CSH?((T[0]||'').charAt(0)==='#'?'csh':'sh'):null);if(B43&&(ssh||(CSH?'csh':'sh'))==='csh')cshKid(function(){runScript(T,words.slice())});else runAs(ssh,function(){runScript(T,words.slice())});queue(back,true);return} /* 4.3BSD: #!/bin/sh runs the Bourne shell; with no #!, csh runs a script with sh unless its first character is a # (sh.exec.c
        texec ENOEXEC, OTHERSH). A process of its own: its variables and directory go with it */
     else if(n){typeLine(B43&&CSH&&(n.type==='d'||n.type==='f'&&!runnable(n))?word+': Permission denied.':word+': cannot execute','err');return} /* 4.3BSD's csh: execv's EACCES, as its perror words it */
   }
@@ -3568,7 +3577,7 @@ var BASHVARS={ /* for bash's declare, export, readonly and unset */
   },
   value:function(n){ /* what declare shows after name=, or null for one with no value */
     if(NREF[n]!==undefined)return NREF[n]?dquote(NREF[n]):null;
-    if(!isArr(n))return has(ENV,n)||/^(USER|LOGNAME)$/.test(n)||n==='HOME'&&homeVar()!==null?dquote(envOf(n)):null;
+    if(!isArr(n))return has(ENV,n)||/^(USER|LOGNAME)$/.test(n)||n==='HOME'&&homeVar()!==null||n==='OPTIND'&&varSet(n)?dquote(envOf(n)):null;
     if(ARR[n].z)return null;
     var L=arrKeys(n).map(function(k){return '['+(ARR[n].A&&/[^\w]/.test(k)?dquote(k):k)+']='+dquote(arrGet(n,k))});
     return '('+L.join(' ')+(ARR[n].A&&L.length?' ':'')+')';
@@ -3579,12 +3588,13 @@ var BASHVARS={ /* for bash's declare, export, readonly and unset */
     delete ENV[n];delete ARR[n];delete INTV[n];if(t===null)delete NREF[n];else NREF[n]=t;
   },
   ref:nrefName,
-  xref:function(n){if(!bashy()||!NREF[n])return n;var t=nref(n);if(t===null){nrefWarn(n);return null}return t.indexOf('[')<0?t:n}, /* the name export (-n) marks for n: what a nameref names; null for a circle, after bash's two warnings (real g3-eng/real/c1.out, c6.out) */
+  xref:function(n,who){if(n==='OPTIND'&&!has(ENV,n)&&varSet(n))ENV.OPTIND=envOf(n);if(!bashy()||NREF[n]===undefined||!NREF[n]&&!who)return n;var t=nref(n);if(t===null){nrefWarn(n);return null}if(who&&(t===n||t.indexOf('[')>=0)){var msg=bashAt()+who+": `"+(t===n?'':t)+"': not a valid identifier",st;queue(function(){st=STATUS;typeLine(msg,'err');queue(function(){STATUS=st},true)});return null} /* export r, r naming none or an array's element: said, status as it was (real g7-eng/real/n3.out) */return t.indexOf('[')<0?t:n}, /* the name export (-n) marks for n: what a nameref names; null for a circle, after bash's two warnings (real g3-eng/real/c1.out, c6.out) */
   refs:function(){return Object.assign(Object.create(null),NREF)}, /* the namerefs and the names they stand for, for declare, declare -p and declare -n with no names */
   unset:function(x){ /* unset name, or unset 'name[i]': false when i is no subscript */
     var m=/^([A-Za-z_]\w*)(?:\[([^\]]*)\])?$/.exec(x);
     if(!m)return false;
     if(m[2]===undefined&&NREF[m[1]]&&bashy()){var nt=nref(m[1]);if(nt!==null&&nt!==m[1])return BASHVARS.unset(nt);if(nt===null){nrefWarn(m[1]);delete NREF[m[1]]}} /* unset r: what r names (unset -n r: BASHVARS.nameref); r in a circle: r itself, after two warnings (real g3-eng/real/c4.out, c5.out) */
+    if(m[2]===undefined&&DASH&&m[1]==='OPTIND'){try{dashOptind('','unset: ')}catch(e){arithBad(e)}return true}
     if(m[2]===undefined){if(m[1]==='HOME'&&!OWNENV)ENV[GONE]=true;if(m[1]==='OPTIND')GO.gone=true;delete ENV[m[1]];delete ARR[m[1]];delete INTV[m[1]];return true}
     try{var k=arrKey(m[1],m[2])}catch(e){if(!e||e.arith===undefined)throw e;arithBad(e);return true}
     if(k===null)return false;
@@ -3607,7 +3617,7 @@ function setAsg(m,decl){ /* do the assignment asgOf found: name=v, and bash's na
     if(nt.indexOf('[')>=0)return setAsg(asgOf(nt+(app?'+=':'=')+v),decl);
     n=nt;
   }
-  if(!bashy()){if(svRO(n))return false;ENV[n]=v;optSet(n);return true}
+  if(!bashy()){if(svRO(n))return false;if(DASH&&n==='OPTIND')dashOptind(v);ENV[n]=v;optSet(n);return true}
   function no(t){typeLine(bashAt()+t+': bad array subscript','err');return false}
   if(v.charAt(0)===AMARK){
     if(i!==undefined&&i!==''){typeLine(bashAt()+n+'['+i+']: cannot assign list to array member','err');return false}
@@ -3638,6 +3648,7 @@ var NRQUIET=0;
 function nrefWarn(n){if(NRQUIET)return;var t=bashAt()+'warning: '+n+': circular name reference',st;queue(function(){st=STATUS;typeLine(t,'err');queue(function(){STATUS=st},true)})} /* a warning: the status stays as it was (real trixie bash 5.2.37, g3-eng/real/c4.out, c5.out, c9.out) */
 function nrefName(n){var t=bashy()&&NREF[n]?nref(n):n;return t&&t.indexOf('[')<0?t:n} /* the variable to set for n, where it is a whole one */
 var INTV=Object.create(null); /* bash's declare -i: the names whose values are worked out as arithmetic when they are set */
+if(PROFILE.bash)INTV.OPTIND=true; /* bash's own OPTIND has the attribute (variables.c: declare -p OPTIND says declare -i; real trixie bash 5.2.37, g7-eng/real/o4.out) */
 function intOf(v,was){return String(arith(was!==undefined&&was!==false?'('+(was||'0')+')+('+v+')':v))} /* name+=v adds */
 function arrItems(t){ /* the elements of x=( ... ): [key or null, value] each. [k]=v is neither split nor globbed; the others are words as on a command line */
   var out=[];
@@ -4539,7 +4550,8 @@ function runPipeline(stages){
         var m=asgOf(x);
         if(ro||(ro=svRO(m[1])))return; /* System V: a readonly X: failed(), and cmd does not run */
         if(bashy()&&(m[2]!==undefined||m[3]||m[4].charAt(0)===AMARK)){try{setAsg(m)}catch(e){if(!e||e.arith===undefined)throw e;arithBad(e)}return} /* x[1]=v cmd, x+=v cmd: kept, as they are not plain */
-        if(!has(prefix,m[1]))prefix[m[1]]=has(ENV,m[1])?ENV[m[1]]:undefined;setVar(m[1],m[4]);
+        var pn=bashy()?nrefName(m[1]):m[1]; /* r=v cmd with r a nameref: what r names is v for cmd only (real trixie bash 5.2.37, g7-eng/real/n1.out) */
+        if(!has(prefix,pn))prefix[pn]=has(ENV,pn)?ENV[pn]:undefined;setVar(pn,m[4]);
       });
       if(!ro){PFXNEXT=prefix;runOne(unguard(cut(st.raw0,0)),st.words.slice(k),cut(st.src,1))}
     });
@@ -6019,7 +6031,7 @@ function runScript(lines,args,dot,cstr){ /* a script: a tree of statements, insi
   var keepGO=null;
   queue(function(){
     if(SCRIPTS>=32){typeLine(PROFILE.dcl?'%SYSTEM-F-EXQUOTA, process quota exceeded':PROFILE.dos?'Insufficient memory':CSH?'No more processes.':'sh: no more processes','err');return}
-    ran=true;SCRIPTS++;if(!dot&&PROFILE.bash&&!CSH){keepGO=GO;GO={set:0,gone:false,b:null,d:new WeakMap()};delete ENV.OPTIND} /* a script's getopts starts afresh, OPTIND=1 */if(dot&&dot.src)SRCD++;if(dot)DOTD++;else{keepFn=[FNDEPTH,FNFR,DOTD];FNDEPTH=0;FNFR=[];DOTD=0} /* a script is a process of its own, outside any function; a . file is read by this one */
+    ran=true;SCRIPTS++;if(!dot&&PROFILE.bash&&!CSH){keepGO=GO;GO={set:0,gone:false,b:null,d:new WeakMap()};delete ENV.OPTIND;INTV.OPTIND=true} /* a script's getopts starts afresh, OPTIND=1 */if(dot&&dot.src)SRCD++;if(dot)DOTD++;else{keepFn=[FNDEPTH,FNFR,DOTD];FNDEPTH=0;FNFR=[];DOTD=0} /* a script is a process of its own, outside any function; a . file is read by this one */
     keepSub=SUB;SUB=0;keepShell=SHID;SHID=++SHIDS;keepSee=JOBSEE;JOBSEE=null;if(!dot){keepLS=LOOPSUB;LOOPSUB=[];keepLD=LOOPD;LOOPD=0;keepLU=LOOPUP;LOOPUP=0} /* a script's exit ends the script, wherever its output is going; its jobs and loops are its own: a break in it does not reach the caller's */
     if(PROFILE.dos){lines.forEach(function(l){queue(function(){if(LOOP)return;var s=dosLine(l);if(s.trim())execSeg(s)})});return} /* DCL's EXIT ends the procedure */
     ARGS=dot?(args?[ARGS[0]||''].concat(args):ARGS):args||['sh'];SCRLN=DASH&&dot&&dot.src?{name:outer,ln:1,dot:name}:{name:name,ln:1,c:dot?!dot.src&&keepAt&&keepAt.c||null:cstr||null,sub:dot&&keepAt?keepAt.sub:SUBSH}; /* c: what a function defined in it is named after (a -c string, or an eval or trap read in one: environment). dash names a . file after its own name and the line: dash: 2: f: */
@@ -6047,6 +6059,7 @@ function keep(lasting){ /* a program's child shell starts here: what the shell d
   var cwd=ST.cwd,args=ARGS.slice(),env=Object.assign(Object.create(null),ENV),vars=Object.assign(Object.create(null),CSHV),wds=Object.assign(Object.create(null),CSHW),arr=arrClone(),al=PH.aliases;
   var nrefs=Object.assign(Object.create(null),NREF);
   var ints=Object.assign(Object.create(null),INTV); /* bash's declare -i names */
+  var go=GO,gs=[GO.set,GO.gone,GO.b&&Object.assign({},GO.b),GO.d.get(ARGS)&&Object.assign({},GO.d.get(ARGS))]; /* where getopts is: the child's getopts moves only its own (real trixie bash and dash, g7-eng/real/o6.out) */
   var bg=LASTBG; /* $!: the child starts with its parent's, and what it starts with & is its own */
   var blast=BLAST; /* $_: so is bash's (a pipeline's commands, ( ) and $( ) leave the shell's as it was) */
   var top=BSH[BSH.length-1],sv=top&&top.sv?svCopy(top.sv):null; /* System V sh: the shell's functions, readonly names and hash table, which the child's own do not change */
@@ -6059,6 +6072,7 @@ function keep(lasting){ /* a program's child shell starts here: what the shell d
     var i=KEPT.indexOf(back);if(done||i<0&&!lasting)return;done=true;if(i>=0)KEPT.splice(i,1);
     if(find(cwd,true))ST.cwd=cwd;
     ARGS=args; /* bash's set -- and shift in it change only its own */
+    if(GO===go){GO.set=gs[0];GO.gone=gs[1];GO.b=gs[2];if(gs[3])GO.d.set(ARGS,gs[3])}
     Object.keys(ENV).forEach(function(k){if(!has(env,k))delete ENV[k]});Object.assign(ENV,env);
     Object.keys(CSHV).forEach(function(k){if(!has(vars,k))delete CSHV[k]});Object.assign(CSHV,vars);
     Object.keys(CSHW).forEach(function(k){if(!(k in wds))delete CSHW[k]});Object.assign(CSHW,wds);
@@ -6071,6 +6085,16 @@ function keep(lasting){ /* a program's child shell starts here: what the shell d
     TRAPS=traps;
   }
 }
+function procVars(){ /* a shell started as a program of its own (bash -c, sh -c, bash file, a script): it has only what was exported to it, as plain
+  strings: no arrays, no namerefs (an exported one, declare -nx r=x, passes the name it holds), no declare -i; and its own IFS and OPTIND (real trixie
+  bash 5.2.37 and dash 0.5.12, g7-eng/real/n1.out, n2.out). PH.exportedVar: the machine's test of what a shell's child is given */
+  var X=PH.exportedVar;if(!PROFILE.bash||CSH||!X)return;
+  Object.keys(NREF).forEach(function(n){if(NREF[n]&&X(n))ENV[n]=NREF[n];delete NREF[n]});
+  Object.keys(ARR).forEach(function(n){delete ARR[n]});
+  Object.keys(ENV).forEach(function(n){if(n==='OPTIND'&&X(n))ENV[n]='1';else if(n==='IFS')ENV[n]=' \t\n';else if(!X(n))delete ENV[n]});
+  Object.keys(INTV).forEach(function(n){delete INTV[n]});INTV.OPTIND=true;
+}
+BASHVARS.fresh=procVars;
 function noFork(){typeLine(CSH?'No more processes.':PROFILE.bash?(DASH?'bash: ':bashMe())+'fork: Resource temporarily unavailable':'fork failed - too many processes','err')} /* past 32 processes deep: a command that calls itself */
 function forked(cmd,then){ /* csh's { command }: run as its own process, then(its status) */
   var back=null,st;

@@ -1602,7 +1602,7 @@ cmd('sh','run a shell script','sh file',function(pr){
     pr.csh&&pr.perror?['with no file, at the terminal, starts a bourne shell, with its $ prompt, until exit or end of file (^D).']:[],[
     '',
     '-c string   runs the commands in string instead.'])];
-},function(a,raw){var back=P.keep(),V=P.v7,ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace(),fl=P.shFlags();if(V)V.fresh();P.xtrace(false);P.shFlags({u:false,d:'',s:true});shRun(a,raw);P.trapExit(true);P.queue(function(){back();P.xtrace(xt);P.shFlags(fl);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
+},function(a,raw){var back=P.keep(),V=P.v7;P.bashVars.fresh();var ro=V&&V.ro,tr=V&&V.trap,xt=P.xtrace(),fl=P.shFlags();if(V)V.fresh();P.xtrace(false);P.shFlags({u:false,d:'',s:true});shRun(a,raw);P.trapExit(true);P.queue(function(){back();P.xtrace(xt);P.shFlags(fl);if(V){V.ro=ro;V.trap=tr}},true)}); /* a process of its own: what it does to its variables and directory goes with it; V7's sh starts with no readonly names or traps of its parent's */
 var BASHLONG=['debug','debugger','dump-po-strings','dump-strings','help','init-file','login','noediting','noprofile','norc','posix','pretty-print','rcfile','restricted','verbose','version']; /* bash 5.2's long_args, as its usage lists them */
 function shBadOpt(a,raw){ /* bash's and dash's own options, before the first operand: one they do not know is an error, status 2 (bash: its usage; dash: Illegal option) */
   var me=(raw||'sh').trim().split(/\s+/)[0].replace(/^(['"])(.*)\1$/,'$2'),d=dash(),bad=null;
@@ -1844,6 +1844,7 @@ builtin(['shift'],function(a){
   }
   var A=P.args(),have=Math.max(A.length-1,0);
   if(P.profile.bash){ /* bash: shift [n]; more than $# fails and says nothing */
+    if(dash()&&a.length&&!/^\s*\+?\d+\s*$/.test(a[0])){P.failed(P.bashAt()+'shift: Illegal number: '+a[0],2);if(!P.subExit(['2'])&&P.inScript())P.loop('exit');P.queue(function(){P.status(2)});return} /* dash's number(): an error that ends the line (real trixie dash 0.5.12, g7-eng/real/n2.out) */
     var n=a.length?bashN('shift',a,false):1;
     if(n===null)return;
     if(n<0){P.typeLine(P.bashAt()+'shift: '+a[0]+': shift count out of range','err');P.status(1);return}
