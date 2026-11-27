@@ -5439,7 +5439,8 @@ function dashTickBad(t){ /* dash: why the `command` t does not read, as dash rea
   function ends(tok){ /* tok ends the list where it is first found with a whole command before it */
     if(!/^(\)|then|else|elif|fi|do|done|esac|\}|;;)$/.test(tok||''))return false;
     var re=new RegExp(tok.replace(/[)}]/,'\\$&')+(/\w$/.test(tok)?'\\b':''),'g'),x;
-    while((x=re.exec(J))){var P=J.slice(0,x.index).split('\n');if(!/\S/.test(P.join(''))||!openQuote(P.join('\n'))&&!synCheck(P)&&!treeErr(P))return true}
+    var tries=0; /* each try parses the whole prefix: no more than 50, then it is left to when it runs (as before) */
+    while((x=re.exec(J))&&tries++<50){var P=J.slice(0,x.index).split('\n');if(!/\S/.test(P.join(''))||!openQuote(P.join('\n'))&&!synCheck(P)&&!treeErr(P))return true}
     return false;
   }
   function eof(w0){ /* the end of file came first, and what dash wanted then */
