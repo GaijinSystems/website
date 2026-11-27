@@ -334,6 +334,7 @@ var PH=window.Phosphor={
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
   command:function(def){def.from=me();PH.defs.push(def)},  /* a command, see a machine's unix/files.js */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
+  shell:function(f){me();if(typeof f==='function')PH.shellFactory=f}, /* the machine's own shell: f(K) makes it (see "the shell" in build) */
   machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
     var f=me(),live=/(^|\/)live\//.test(f);
     if(!live)PH.catalogFile=f;
@@ -1928,12 +1929,17 @@ function modeText(m,t){ /* permission bits as ls shows them, after the type lett
   return o.join('');
 }
 function links(n){return n.type!=='d'?1:2+Object.keys(n.kids).filter(function(k){return n.kids[k].type==='d'}).length}
+function colonRows(p){var f=find(p,true);return f&&f.type==='f'?textOf(f).map(function(l){return l.split(':')}):[]} /* a file of colon-separated fields, /etc/passwd or /etc/group, line by line */
+function passwd(u,n){return colonRows('/etc/passwd').filter(function(x){return x[0]===u&&x.length>(n||5)})[0]||null} /* u's /etc/passwd entry, the first with more than n (5) fields */
+function pwnam(u){return colonRows('/etc/passwd').filter(function(r){return r[0]===u})[0]||null} /* getpwnam(3): the first /etc/passwd line for u, as its fields */
+function grnam(g){return colonRows('/etc/group').filter(function(r){return r[0]===g})[0]||null} /* getgrnam(3): the first /etc/group line for g */
+function uidOf(n){var r=pwnam(n.owner);return r?+r[2]:/^\d+$/.test(n.owner)?+n.owner:0} /* a file's owner as a number: its /etc/passwd uid, the number itself, else 0 */
 function svRow(name,n,o){ /* IRIX's ls -l (SVR3.1's ls.c pentry()): the mode, %4d links, %-9.9s the owner and %-9.9s the group (-o the owner only, -g the group
                               only, -n their numbers), %7ld the size (a device's %3d,%3d), the date, the name. The group is the owner's in /etc/passwd */
   o=o||{own:true,grp:true};
   var k=n.owner+'\0'+n.gid,id=o.ids&&o.ids.get(k); /* ids: one ls's lookups, made once for each owner and group */
   if(!id){
-    var pw=SH.pwnam(n.owner),gid=n.gid!==undefined?String(n.gid):pw?pw[3]:'0',gr=SH.colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];
+    var pw=pwnam(n.owner),gid=n.gid!==undefined?String(n.gid):pw?pw[3]:'0',gr=colonRows('/etc/group').filter(function(r){return r[2]===gid})[0];
     id={uid:pw?pw[2]:'0',gid:gid,gn:gr?gr[0]:gid};if(o.ids)o.ids.set(k,id);
   }
   var own=o.num?id.uid:n.owner,grp=o.num?id.gid:id.gn;
@@ -2191,7 +2197,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   reboot:function(){location.reload()}, /* the power button's quick press: a reload, which keeps what is saved */
   columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)SS.OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
   dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},
-  symlink:symlink,
+  symlink:symlink,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,
   envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
   piped:function(){return !!SS.SINK},errTty:function(){return !SS.ERRSINK||SS.ERRSINK===GLASS}, /* whether the command's error output goes to the terminal (not 2>file, nor 2>&1 into a pipe or file) */
   pipeGone:function(){return !!(SS.SINK&&SS.SINK.broke)},
@@ -2271,7 +2277,32 @@ if(PH.saved('fill'))document.documentElement.classList.add('fill');
 TELE.on=TELE.ok&&PH.saved('teletype')===true;
 var fxSaved=PH.saved('effects');FX.mode=/^(auto|full|lite)$/.test(fxSaved)?fxSaved:PROFILE.effects;fxApply();
 var sndSaved=PH.saved('sound');if(typeof sndSaved==='boolean')SND.clicks=sndSaved;
-/* K: what the shell uses of the terminal (shellCore below). Internal, may change. */
+/* ---------- the shell ----------
+   Everything typed at the prompt goes to the shell. A machine may bring its own: Phosphor.shell(factory) in one of its
+   files (examples/starter/shell.js does). Without one, the built-in shellCore below is the shell (Unix's sh, csh, bash
+   and dash, and the DOS and DCL lines). The engine calls factory(K) once, just before the machine's setup hooks run, and
+   the object it returns is the shell. A factory that returns nothing leaves the machine with no shell: the glass says
+   "no system installed." after the boot lines, and SET-UP still works.
+
+   K is what a shell may use of the terminal: the state both sides read and change (K.SS, whose fields are listed where it
+   is made), the settings (K.PROFILE), the session (K.ST), the environment (K.ENV), the file tree (K.ROOT, K.find, K.put
+   and the rest), the commands (K.CMDS, K.PATHS, K.MAN), the queue of steps (K.queue, K.pause, K.sleep), output (K.typeLine,
+   K.atCursor), the prompt (K.prompt, K.showPrompt, K.leavePrompt), reads (K.readLine, K.ask) and Phosphor itself (K.PH).
+   The shell returns what the terminal calls of it; the one thing a shell needs is run(line), what a line typed at its
+   prompt does. Whatever else it leaves out the terminal does without (SHDEF: no jobs, no pipes, no traps, the prompt as
+   it is). Both objects follow what the built-in shell needs: they are internal, and may change from one version to the
+   next. */
+var SHDEF={ /* what the terminal takes for what a shell leaves out */
+  run:function(){prompt()},execLine:function(){},nextPrompt:function(pre){if(pre)queue(pre);prompt()},
+  shellPrompt:function(p,mode){showPrompt(p,mode)},loginPrompt:function(){prompt(PROFILE.loginPrompt,'login')},
+  login:function(){welcome();prompt()},setRoot:function(){},runScript:function(){},capture:function(cmd,then){then([])},
+  psubGone:function(){},shTop:function(){return null},bashMe:function(){return ''},bashAt:function(){return ''},
+  bashy:function(){return false},V7SH:function(){return false},aliasing:function(){return false},control:function(){return false},
+  pipeWait:function(){return false},pipeBroke:function(){return true},ttyWant:function(){return false},
+  stopWait:function(){return Promise.resolve()},ttyStop:function(){return Promise.resolve(false)},
+  procGet:function(){return null},procPut:function(){},intTrap:function(){},trapRun:function(){},signal:function(){},tstp:function(){},
+  BSH:[],TRAPSTK:[]};
+/* K: what the shell uses of the terminal (see above). Internal, may change. */
 var K={SS:SS,PH:PH,ST:ST,ENV:ENV,GONE:GONE,ROOT:ROOT,PROFILE:PROFILE,CSHV:CSHV,TH:TH,TELE:TELE,CMDS:CMDS,V7:V7,PATHS:PATHS,
   NOH:NOH,MAN:MAN,CSHW:CSHW,POSIXCL:POSIXCL,GLASS:GLASS,TTY:TTY,out:out,OWNER:OWNER,LOGIN_NAME:LOGIN_NAME,has:has,
   queue:queue,welcome:welcome,prompt:prompt,pause:pause,banner:banner,typeLine:typeLine,now:now,find:find,may:may,
@@ -2279,8 +2310,11 @@ var K={SS:SS,PH:PH,ST:ST,ENV:ENV,GONE:GONE,ROOT:ROOT,PROFILE:PROFILE,CSHV:CSHV,T
   brk:brk,safeRe:safeRe,access:access,load:load,unread:unread,writeFile:writeFile,dirOf:dirOf,norm:norm,oopsW:oopsW,
   aside:aside,zEcho:zEcho,atCursor:atCursor,owns:owns,letGo:letGo,wakeList:wakeList,leavePrompt:leavePrompt,
   deepSay:deepSay,sleep:sleep,safeFresh:safeFresh,ksOpen:ksOpen,ask:ask,ttFree:ttFree,keepFiles:keepFiles,
-  sayFull:sayFull,showPrompt:showPrompt,put:put,readLine:readLine};
-var SH=shellCore(K); /* the shell: what the terminal calls of it */
+  sayFull:sayFull,showPrompt:showPrompt,put:put,readLine:readLine,passwd:passwd,colonRows:colonRows};
+var SH=null; /* the shell: what the terminal calls of it */
+try{SH=(PH.shellFactory||shellCore)(K)}catch(e){console.error(e);PROFILE.problems.push('the shell did not start: '+e.message)}
+var NOSYS=!SH||typeof SH!=='object'; /* no shell: nothing to log in to */
+SH=Object.assign({},SHDEF,NOSYS?{}:SH);
 PH.hooks.forEach(function(fn){
   try{fn(PH)}catch(e){PROFILE.problems.push('machine setup failed: '+e.message)}
 });
@@ -2566,7 +2600,8 @@ var has=K.has,queue=K.queue,welcome=K.welcome,prompt=K.prompt,pause=K.pause,bann
     load=K.load,unread=K.unread,writeFile=K.writeFile,dirOf=K.dirOf,norm=K.norm,oopsW=K.oopsW,aside=K.aside,
     zEcho=K.zEcho,atCursor=K.atCursor,owns=K.owns,letGo=K.letGo,wakeList=K.wakeList,leavePrompt=K.leavePrompt,
     deepSay=K.deepSay,sleep=K.sleep,safeFresh=K.safeFresh,ksOpen=K.ksOpen,ask=K.ask,ttFree=K.ttFree,
-    keepFiles=K.keepFiles,sayFull=K.sayFull,showPrompt=K.showPrompt,put=K.put,readLine=K.readLine;
+    keepFiles=K.keepFiles,sayFull=K.sayFull,showPrompt=K.showPrompt,put=K.put,readLine=K.readLine,passwd=K.passwd,
+    colonRows=K.colonRows;
 var V7M=PROFILE.v7,B43=PROFILE.bsd43,IRX=PROFILE.irix; /* V7, 4.3BSD, IRIX: what only their shells do is gated on these */
 function V7SH(){return V7M||B43&&!SS.CSH} /* V7's sh reading: on V7, or 4.3BSD's /bin/sh (V7's own) while it runs */
 function BRACESH(){return V7SH()||IRX&&!SS.CSH} /* the Bourne shell's ${name-word} and the like: V7's, and System V's (with the : forms) on IRIX */
@@ -2613,7 +2648,7 @@ Object.assign(PH,{ /* the shell's part of what commands and machine hooks may us
   lastArg:function(v){if(v!==undefined)BLAST=String(v);return BLAST}, /* bash's $_, which a bash -c starts with and leaves behind */
   status:function(n,sig){SS.STATUS=n;SS.SIGLIVE=sig===undefined?n>128&&n<160&&!!SIG[n-128]:!!sig}, /* sig: whether the status is a death by a signal; left out, 129-159 is one (a program's crash), as the shells tell them apart */
   bashAt:function(){return bashAt()},bashPre:function(){return SS.DASH?'bash: ':bashAt()}, /* the start of a command's error: bash: under dash, else as bashAt */
-  trapStatus:function(){var t=TRAPST[TRAPST.length-1];return t&&t.sh===SHID&&t.bare?t.st:null},glob:glob,tilde:tilde,homeVar:homeVar,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){SS.STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */
+  trapStatus:function(){var t=TRAPST[TRAPST.length-1];return t&&t.sh===SHID&&t.bare?t.st:null},glob:glob,tilde:tilde,homeVar:homeVar,loop:function(what,n){var own=0;for(var i=LOOPSUB.length-1;i>=0&&LOOPSUB[i]===SUB;i--)own++;var brk=/^(break|continue)$/.test(what);if(brk&&LOOPUP&&SUB===SUBSH&&Math.max(n||1,1)>own){SS.STATUS=0;LOOP='exit';return} /* a ( ) or $( ) in a loop: a break past its own loops ends it, status 0 (dash's loopnest, V7's loopcnt, bash's loop_level in a $( ), which the fork keeps) */if(brk?!own:SUB)return;LOOP=what;LOOPN=n>1?Math.min(n,own)-1:0}, /* n: break n and continue n leave n loops (the innermost n-1 are ended), of those in its own process: echo | while ...; do break 2 leaves only that while */
   scriptAt:function(){return SCRLN&&SS.SCRIPTS?{name:SCRLN.name,ln:SCRLN.ln}:null},loops:function(){return LOOPD+LOOPUP}, /* how many loops deep the command is, with those of the shell its ( ) or $( ) was forked from */
   args:function(a){if(a)ARGS=a;return ARGS},
   runScript:runScript,keywordAlone:kwAlone,child:child,sub:subLine,keep:keep,exec:function(line,own){if(own){var b=PROFILE.bash&&!SS.DASH;if(b)XLVL++;execLine(line);if(b)queue(function(){XLVL--},true);return}var x;queue(function(){x=XT;XT=false});execLine(line);queue(function(){XT=x},true)}, /* a program's command line (env, bash -c): no -x, which belongs to the shell that ran the program. own: a line this shell runs itself (eval), traced under -x, one PS4 level deeper in bash */
@@ -4065,11 +4100,6 @@ function glob(w){ /* a word with * ? [ ] becomes the names it matches, sorted; n
   return found.length?found:[w];
 }
 var NOMATCH={};
-function colonRows(p){var f=find(p,true);return f&&f.type==='f'?textOf(f).map(function(l){return l.split(':')}):[]} /* a file of colon-separated fields, /etc/passwd or /etc/group, line by line */
-function passwd(u,n){return colonRows('/etc/passwd').filter(function(x){return x[0]===u&&x.length>(n||5)})[0]||null} /* u's /etc/passwd entry, the first with more than n (5) fields */
-function pwnam(u){return colonRows('/etc/passwd').filter(function(r){return r[0]===u})[0]||null} /* getpwnam(3): the first /etc/passwd line for u, as its fields */
-function grnam(g){return colonRows('/etc/group').filter(function(r){return r[0]===g})[0]||null} /* getgrnam(3): the first /etc/group line for g */
-function uidOf(n){var r=pwnam(n.owner);return r?+r[2]:/^\d+$/.test(n.owner)?+n.owner:0} /* a file's owner as a number: its /etc/passwd uid, the number itself, else 0 */
 function tilde(u){ /* what ~ or ~user stands for: bash's $HOME (~+ and ~- its PWD and OLDPWD), csh's home, a user's from /etc/passwd. null: bash leaves it as typed; csh says Unknown user */
   if(!u){var h=homeVar();return h!==null?h:SS.DASH?null:ST.home} /* HOME unset: bash takes the password file's, dash leaves ~ as typed */
   if(bashy()&&(u==='+'||u==='-'))return u==='+'?ST.cwd:typeof ENV.OLDPWD==='string'?ENV.OLDPWD:null;
@@ -7011,9 +7041,9 @@ function login(name){
 return { /* what the terminal calls of the shell */
   pipeWait:pipeWait,stopWait:stopWait,procGet:procGet,procPut:procPut,ttyStop:ttyStop,bashMe:bashMe,
   pipeBroke:pipeBroke,BSH:BSH,shTop:shTop,psubGone:psubGone,shellPrompt:shellPrompt,bashAt:bashAt,ttyWant:ttyWant,
-  capture:capture,execLine:execLine,pwnam:pwnam,colonRows:colonRows,nextPrompt:nextPrompt,login:login,setRoot:setRoot,
-  loginPrompt:loginPrompt,run:run,aliasing:aliasing,intTrap:intTrap,TRAPSTK:TRAPSTK,trapRun:trapRun,signal:signal,
-  control:control,tstp:tstp,runScript:runScript,bashy:bashy,V7SH:V7SH
+  capture:capture,execLine:execLine,nextPrompt:nextPrompt,login:login,setRoot:setRoot,loginPrompt:loginPrompt,run:run,
+  aliasing:aliasing,intTrap:intTrap,TRAPSTK:TRAPSTK,trapRun:trapRun,signal:signal,control:control,tstp:tstp,
+  runScript:runScript,bashy:bashy,V7SH:V7SH
 };
 }
 /* ---------- input ---------- */
@@ -7211,7 +7241,7 @@ function escKey(){ /* Escape at a prompt or a read; true if something took it */
    line stays as it was */
 function filec(list){
   var m=buf.match(/^(.*?)([^\s;|&<>()]*)$/),pre=m[1],w=m[2],dir='',base=w,L=[],d=null,k=w.lastIndexOf('/');
-  if(/^~[^\/]*$/.test(w)){dir='~';base=w.slice(1);SH.colonRows('/etc/passwd').forEach(function(r){if(r[0]&&r[0].indexOf(base)===0&&L.indexOf(r[0])<0)L.push(r[0])})}
+  if(/^~[^\/]*$/.test(w)){dir='~';base=w.slice(1);colonRows('/etc/passwd').forEach(function(r){if(r[0]&&r[0].indexOf(base)===0&&L.indexOf(r[0])<0)L.push(r[0])})}
   else{
     if(k>=0){dir=w.slice(0,k+1);base=w.slice(k+1)}
     d=find(dir.replace(/^~(?=\/)/,ST.home)||'.');
@@ -8000,6 +8030,7 @@ function boot(){
   afterBoot();
 }
 function afterBoot(){ /* the visitor's folders put aside, the login, and the shell */
+  if(NOSYS){typeLine('no system installed.');return} /* no shell: SET-UP is all there is */
   CLASH.forEach(clashSay);queue(function(){SS.STATUS=0}); /* the visitor's folders the site's new files have taken the place of */
   if(!PROFILE.noLogin){
     if(PH.loginOnReturn){typeLine('');pause(300)} /* the RETURN that wakes the line; its CR LF comes before the prompt */
