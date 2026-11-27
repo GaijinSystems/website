@@ -84,7 +84,7 @@ function letterFor(style,t,to,from,body,subj){ /* the letter as the machine's ma
   var Y=t.getFullYear(),host=P.st.hostname||'localhost',T=Math.floor(t.getTime()/1000);
   if(style==='svr3'){ /* IRIX 4.0.5: /bin/mail execs /usr/lib/sendmail (920330.SGI), whose local mailer ("mail -s -d user") writes the letter: From
                          with two spaces and ctime, Received with sendmail.cf's "for $u id $i; $b", Date, From, Message-Id (the time in GMT, the queue id,
-                         the host), Apparently-To for a letter with no To:, then the letter (as machines/irix-1993/fs.js writes the owner's) */
+                         the host), Apparently-To for a letter with no To:, then the letter (as examples/irix-1993/fs.js writes the owner's) */
     var zn=P.zoneNum(t),b=P.days[t.getDay()]+', '+t.getDate()+' '+P.months[t.getMonth()]+' '+p2(Y%100)+' '+hms(t)+' '+zn;
     var G=new Date(t.getTime()+t.getTimezoneOffset()*6e4),qid='AA'+String(200+(T+(++SMSEQ))%99800).padStart(5,'0'),h=P.st.domain?host+'.'+P.st.domain:host;
     return ['From '+from+'  '+P.ctime(t)+' '+Y,'Received: by '+h+' (920330.SGI/920502.SGI)','\tfor '+to+' id '+qid+'; '+b,'Date: '+b,'From: '+from,

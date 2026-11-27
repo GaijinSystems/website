@@ -18,7 +18,7 @@ function utf8(s){return /[^\x00-\x7f]/.test(s)?new TextEncoder().encode(s):latin
 function bytesOf(n){ /* a file's bytes, or null when the machine keeps only its size */
   if(typeof n.raw==='string')return latin(n.raw); /* what a program wrote, a byte a character */
   if(n.bin){
-    if(typeof n.store==='string'&&n.store.indexOf('v7-aout/')===0&&n.body==null){ /* V7: what cc and ld made, kept as base64 (machines/v7-1979/aout.js) */
+    if(typeof n.store==='string'&&n.store.indexOf('v7-aout/')===0&&n.body==null){ /* V7: what cc and ld made, kept as base64 (examples/v7-1979/aout.js) */
       if(PH.v7aout)return PH.v7aout.host.content(n);
       var s=PH.saved(n.store);return typeof s==='string'?latin(atob(s)):null; /* after a reload, before any program has run */
     }

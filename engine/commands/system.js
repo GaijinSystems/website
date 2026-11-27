@@ -1,6 +1,6 @@
 /* PHOSPHOR-9 terminal: system commands (dmesg, ps, uptime, hostname, ifconfig, ping, su, rm).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
-   What these print comes from the machine (machines/<name>/machine.js): its == dmesg ==
+   What these print comes from the machine (examples/<name>/machine.js, or live/): its == dmesg ==
    and == ps == sections and its "offline:" line. */
 (function(P){
 'use strict';
@@ -359,7 +359,7 @@ P.command({names:['sync'],path:'/bin',enabled:function(p){return !p.csh&&p.year<
   }});
 
 P.command({names:['rm'],path:'/bin',
-  man:function(pr){ /* Debian's rm (machines/linux) takes -f and -R as well */
+  man:function(pr){ /* Debian's rm (examples/linux) takes -f and -R as well */
     var rest='you can only remove your own files, in your own home folder or in /tmp. unless the site says otherwise, what you remove stays removed at your next visit in this browser; /tmp starts empty.';
     return {what:'remove files',syn:'rm [ -rif ] file ...',desc:pr.bash?['removes each file named. '+rest,'',
       '-f, --force   ignore nonexistent files and arguments, never prompt',

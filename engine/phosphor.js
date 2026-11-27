@@ -6,14 +6,15 @@
    either version 3 of the License, or (at your option) any later version. It is distributed
    WITHOUT ANY WARRANTY; see the LICENSE file for details.
 
-   You should not need to edit this file. Your words go in site/, the imaginary computers in
-   machines/, and commands in engine/commands/. index.html loads them in this order:
+   You should not need to edit this file. Your words go in site/, your own machine in live/, the
+   example machines in examples/, and commands in engine/commands/. index.html loads them in this order:
 
      engine/phosphor.js        this file: defines window.Phosphor
      engine/commands/*.js      Phosphor.command({...}) for each built-in command
-     machines/machines.js      Phosphor.machines({...}): the machines that can be plugged in
+     examples/machines.js      Phosphor.machines({...}): the machines that can be plugged in
      site/*.js                 Phosphor.content(`...`) text (wins over the machine)
-     Phosphor.start()          loads the chosen machine's files, then boots the terminal
+     Phosphor.start()          looks for live/live.js (the site's own machine), loads the chosen
+                               machine's files, then boots the terminal
 */
 (function(){
 'use strict';
@@ -333,8 +334,9 @@ var PH=window.Phosphor={
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
   command:function(def){def.from=me();PH.defs.push(def)},  /* a built-in command, see engine/commands */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
-  machines:function(m){ /* machines/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
-    var live=/(^|\/)live\//.test(me());
+  machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
+    var f=me(),live=/(^|\/)live\//.test(f);
+    if(!live)PH.catalogFile=f;
     Object.keys(m||{}).forEach(function(k){var e=m[k];if(live&&e&&typeof e==='object')e.live=true;PH.catalog[k]=e});
   },
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine */
@@ -393,7 +395,7 @@ function pickMachine(){
   if(!all.length)return null; /* an index.html that lists its machine's script tags itself */
   var known=function(x){
     if(has(PH.catalog,x))return true;
-    PH.early.push('unknown machine "'+x+'": see machines/machines.js');
+    PH.early.push('unknown machine "'+x+'": see '+(PH.catalogFile||'the catalog'));
     return false;
   };
   var first=function(k){return ids.filter(function(x){return PH.catalog[x][k]})[0]};

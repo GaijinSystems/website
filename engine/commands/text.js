@@ -2050,7 +2050,7 @@ cmd('printenv','print the environment','printenv [ name ]','prints the environme
   if(P.has(P.env,a[0]))P.typeLine(P.env[a[0]]);
 });
 function fnRows(){return P.fn?[].concat.apply([],P.fn.names().map(P.fn.text)):[]} /* the functions after the variables: bash's set, System V's printnam (name(){, its body, }) */
-cmd('set','print the shell variables','set',function(pr){ /* the page of csh's set (csh.js) and bash's (machines/linux) too */
+cmd('set','print the shell variables','set',function(pr){ /* the page of csh's set (csh.js) and bash's (examples/linux) too */
   if(pr.csh)return ['set [ name [ = word ] ] ...',['prints the variables the shell knows about.','',
     'set name   sets name to the null string.',
     'set name = word   sets name to the single word.',
