@@ -1350,6 +1350,16 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
   var TRESC={a:'\u0007',b:'\b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v'};
   var CL={alpha:'A-Za-z',digit:'0-9',lower:'a-z',upper:'A-Z',alnum:'0-9A-Za-z',space:' \t',punct:'!-/:-@[-`{-~'};
   function span(s){
+    if(!gnu){ /* V7's nextc(): \ and one to three octal digits is that byte (\000 ends the string), \ and another character is that
+                 character, and only a - as it is makes a range (V7 tr.c; IRIX's tr.c the same) */
+      var T=[],m,re=/\\([0-7]{1,3})|\\([\s\S])|(\\$)|([\s\S])/g,o='';
+      while((m=re.exec(s))&&!m[3]){var ch=m[1]?String.fromCharCode(parseInt(m[1],8)&255):m[2]!==undefined?m[2]:m[4];if(ch==='\0')break;T.push({c:ch,raw:m[4]!==undefined})}
+      for(var j=0;j<T.length;j++){
+        if(j+2<T.length&&T[j+1].raw&&T[j+1].c==='-'){for(var q=T[j].c.charCodeAt(0);q<=T[j+2].c.charCodeAt(0);q++)o+=String.fromCharCode(q);j+=2}
+        else o+=T[j].c;
+      }
+      return o;
+    }
     if(gnu)s=s.replace(/\[:(\w+):\]/g,function(m,k){return CL[k]||m}).replace(/\\([0-7]{1,3}|.)/g,function(m,x){return /^[0-7]/.test(x)?String.fromCharCode(parseInt(x,8)&255):P.has(TRESC,x)?TRESC[x]:x}); /* GNU's \NNN in octal, \n \t and the rest */
     return s.replace(/(.)-(.)/g,function(m,x,y){var o='';for(var k=x.charCodeAt(0);k<=y.charCodeAt(0);k++)o+=String.fromCharCode(k);return o});
   }

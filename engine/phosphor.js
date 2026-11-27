@@ -926,6 +926,100 @@ function isData(s){
   return st!==0;
 }
 function strip(s,raw){return raw||isData(s)?String(s):plain(s)} /* what goes down a pipe or into a file: marks out, data as it is */
+/* The control characters a program writes to the glass, as a VT100-class terminal takes them (xterm's ansi_table and charproc.c, the
+   VT100 and VT220 guides; real XTerm(398)): NUL, ENQ, ACK, DLE to US but SUB, and DEL show nothing; BEL rings; BS goes back (not past
+   the start of the row); HT to the next stop of 8; VT and FF go down a line in the same column, as LF does without the tty's CR; CR
+   goes back to the start of the row; SO and SI shift between G0 and G1 (ESC ( and ESC ) choose them: 0 is DEC's line drawing); CAN
+   ends a sequence, SUB ends it and shows the error character (VT100's checkerboard, VT220's reversed ?). ESC sequences are taken
+   whole and show nothing, but for ESC 7/8, ESC D/E, ESC c, and CSI's C D G H/f K J and m (bold, underline and reverse as the
+   machine's .k1 .k4 .k2 where it has them: Linux's VT220). The glass is lines, not a screen: what moves up a row is not followed (a
+   CUP's row, CUU, RI), and ESC c, CSI 2J or 3J, and CSI J after a CUP to row 1 clear it as clear does. Each line starts afresh
+   (attributes and character sets do not carry over). old: what the open line it goes on in shows already, col: its column there */
+var DECG={_:' ','`':'◆',a:'▒',b:'␉',c:'␌',d:'␍',e:'␊',f:'°',g:'±',h:'␤',i:'␋',j:'┘',k:'┐',l:'┌',m:'└',n:'┼',o:'⎺',p:'⎻',q:'─',r:'⎼',s:'⎽',t:'├',u:'┤',v:'┴',w:'┬',x:'│',y:'≤',z:'≥','{':'π','|':'≠','}':'£','~':'·'};
+var VTCTL=/[\u0000\u0006-\u0008\u000b-\u001f\u007f]/;
+function vtLine(s,old,col,data){
+  var rows=[[]],r=0,L=rows[0],W=0,clr=false,b=0,u=0,rv=0,G=['B','B'],gl=0,sc=0,pre='',homed=false,sub=PROFILE.bash?'␦':'▒',i,x,c;
+  for(i=0;i<old.length;i++)L.push({c:old.charAt(i),k:'',p:''});
+  if(col===undefined)col=old.length;
+  function w(){if(!W)W=Math.max(2,Math.min(cols(),999));return W}
+  function rs(){return col<w()?0:col-col%w()} /* where the wrapped row the cursor is in starts */
+  function put(ch){
+    if(G[gl]==='0'&&has(DECG,ch))ch=DECG[ch];
+    while(L.length<col)L.push({c:' ',k:'',p:''});
+    L[col++]={c:ch,k:rv?'2':b?'1':u?'4':'',p:pre};pre='';
+  }
+  function down(){r++;L=rows[r]||(rows[r]=[])}
+  function clear(){clr=true;rows=[[]];r=0;L=rows[0]}
+  function ctl(k){
+    if(k===7)bell();else if(k===8){if(col>rs())col--}
+    else if(k===9)col=Math.max(col,Math.min(rs()+w()-1,(Math.floor(col/8)+1)*8));
+    else if(k===10){down();col=0}else if(k===11||k===12)down();else if(k===13)col=rs();
+    else if(k===14)gl=1;else if(k===15)gl=0;else if(k===26)put(sub);
+  }
+  function csi(){
+    var p='',it='',y,yc;
+    while(++i<s.length){
+      y=s.charAt(i);yc=s.charCodeAt(i);
+      if(yc>=0x30&&yc<=0x3f){p+=y;continue}
+      if(yc>=0x20&&yc<=0x2f){it+=y;continue}
+      if(yc===0x18||yc===0x1a){if(yc===0x1a)put(sub);return}
+      if(yc===0x1b){i--;return} /* a new sequence starts */
+      if(yc<0x20){ctl(yc);continue} /* a control inside a sequence is done there and then */
+      if(yc>=0x40&&yc<=0x7e)break;
+    }
+    if(i>=s.length||it||/^[<=>?]/.test(p))return;
+    var P=p.split(';').map(function(v){return parseInt(v,10)||0}),n=Math.max(1,P[0]);
+    if(y==='m')for(var j=0;j<P.length;j++){var v=P[j];if(!v)b=u=rv=0;else if(v===1)b=1;else if(v===4)u=1;else if(v===7)rv=1;else if(v===22)b=0;else if(v===24)u=0;else if(v===27)rv=0;else if((v===38||v===48)&&P[j+1]===5)j+=2;else if((v===38||v===48)&&P[j+1]===2)j+=4}
+    else if(y==='C')col=Math.min(rs()+w()-1,col+n);else if(y==='D')col=Math.max(rs(),col-n);
+    else if(y==='G'||y==='`')col=rs()+Math.min(w(),n)-1;
+    else if(y==='H'||y==='f'){homed=Math.max(1,P[0])===1;col=Math.min(w(),Math.max(1,P[1]||1))-1}
+    else if(y==='K'){if(P[0]===0)L.length=Math.min(L.length,col);else if(P[0]===1){for(var e=0;e<=col&&e<L.length;e++)L[e]={c:' ',k:'',p:''}}else if(P[0]===2)L.length=0}
+    else if(y==='J'&&(P[0]===2||P[0]===3||!P[0]&&homed))clear();
+  }
+  function str(osc){ /* OSC (ended by BEL or ST), DCS, SOS, PM, APC (by ST): nothing shows */
+    while(++i<s.length){
+      var yc=s.charCodeAt(i);
+      if(yc===7&&osc||yc===0x18)return;if(yc===0x1a){put(sub);return}
+      if(yc===0x1b){if(s.charAt(i+1)!=='\\')i--;else i++;return}
+    }
+  }
+  function esc(){
+    while(++i<s.length){
+      x=s.charAt(i);c=s.charCodeAt(i);
+      if(c===0x18||c===0x1a){if(c===0x1a)put(sub);return}
+      if(c===0x1b)continue;
+      if(c<0x20){ctl(c);continue}
+      if(x==='['){csi();return}
+      if(/[\]PX^_]/.test(x)){str(x===']');return}
+      var it='';while(c>=0x20&&c<=0x2f&&i<s.length){it+=x;x=s.charAt(++i);c=s.charCodeAt(i)}
+      if(i>=s.length)return;
+      if(it==='('||it===')')G[it==='('?0:1]=x;
+      else if(it)return;
+      else if(x==='c'){clear();col=0;G=['B','B'];gl=0;b=u=rv=0}
+      else if(x==='7')sc=col;else if(x==='8')col=sc;
+      else if(x==='D')down();else if(x==='E'){down();col=0}
+      return;
+    }
+  }
+  for(i=0;i<s.length;i++){
+    x=s.charAt(i);c=s.charCodeAt(i);
+    if(c>=1&&c<=5&&!data){ /* the glass's own marks, kept with the character after them */
+      if(c===5)pre+=x+s.charAt(++i);
+      else if(c===3){var e=s.indexOf('\u0004',i);e=e<0?s.length-1:e;pre+=s.slice(i,e+1);i=e}
+      else pre+=x;
+      continue;
+    }
+    if(c===0x1b)esc();else if(c<0x20||c===0x7f)ctl(c);else put(x);
+  }
+  var k=0,o0=clr?'':old;
+  while(k<o0.length&&k<rows[0].length&&rows[0][k].c===o0.charAt(k)&&!rows[0][k].p&&!rows[0][k].k)k++; /* what the open line keeps as it is */
+  var S=rows.map(function(R,n){
+    var o='',cur='';
+    for(var j=n?0:k;j<R.length;j++){o+=R[j].p;if(PROFILE.bash&&R[j].k!==cur){o+='\u0005'+(R[j].k||'z');cur=R[j].k}o+=R[j].c}
+    return o+(cur?'\u0005z':'')+(n===rows.length-1?pre:'');
+  });
+  return {s:S.join('\n'),k:k,col:col,end:L.length,clear:clr};
+}
 function typeLine(text,cls,cb,opt){
   opt=opt||{};
   return queue(function(){return new Promise(function(res0){
@@ -949,7 +1043,16 @@ function typeLine(text,cls,cb,opt){
     if(gone()){res();return}
     text=UP(text);
     var above=side&&bufNode?bufNode.parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
-    var d=more||document.createElement('div'),host=d;OPEN=null;if(more&&JOIN===more)JOIN=null;d.opening=!!opt.open; /* opening: what is going out now leaves the line open */
+    var vt=null,keep=null; /* a Unix machine's glass: the control characters in it as the terminal takes them (vtLine) */
+    if(!TELE.on&&!PROFILE.noUnix&&!opt.href&&(VTCTL.test(text=String(text))||/[\u0001-\u0005]/.test(text)&&isData(text)||more&&more.vtCol!==undefined)){
+      var was='';if(more)more.childNodes.forEach(function(n){if(n!==cursor)was+=n.textContent});
+      var base=was.lastIndexOf('\n')+1;vt=vtLine(text,was.slice(base),more?more.vtCol:undefined,!!opt.raw||isData(text));
+      if(vt.clear){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent='';more=null}
+      else if(more&&base+vt.k<was.length)keep=was.slice(0,base+vt.k); /* the open line is written over from there */
+      text=vt.s+(!opt.open&&/\n$/.test(vt.s)?' ':''); /* a last row left empty still shows */
+    }
+    if(keep!==null){Array.from(more.childNodes).forEach(function(n){if(n!==cursor)n.remove()});more.appendChild(document.createTextNode(keep))}
+    var d=more||document.createElement('div'),host=d;if(vt&&opt.open&&vt.col!==vt.end)d.vtCol=vt.col;else delete d.vtCol;OPEN=null;if(more&&JOIN===more)JOIN=null;d.opening=!!opt.open; /* opening: what is going out now leaves the line open */
     if(!more)d.className='line'+(cls?' '+cls:'')+(opt.row?' row':'');
     /* indent: left margin for the whole line; hang: extra margin for wrapped continuation lines only */
     if(opt.indent||opt.hang){d.style.paddingLeft=((opt.indent||0)+(opt.hang||0))+'ch';if(opt.hang)d.style.textIndent=(-opt.hang)+'ch'}
@@ -1077,8 +1180,10 @@ var LATE=[]; /* what a process that outlived its command writes once the shell's
 function afterPrompt(lines){ /* lines (lines.open: no newline after the last) from a process the command left behind, as a forked child that
                                 outlives its parent: the shell has already put out its next prompt when they come, so they go on in the prompt's
                                 line, after it, and the reading goes on at the start of a bare line below, no prompt before it
-                                (the shell does not know the terminal has been written on) */
+                                (the shell does not know the terminal has been written on). Given while the shell already waits at its
+                                prompt (a process running on after its command), they go there at once */
   LATE.push(lines);
+  if(MODE==='shell'&&bufNode&&bufNode.parentNode&&term.classList.contains('idle'))late(bufNode.parentNode);
 }
 function late(d){
   var L=[].concat.apply([],LATE),open=!!LATE[LATE.length-1].open;LATE=[];
