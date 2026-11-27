@@ -30,8 +30,7 @@ function bytesOf(n){ /* a file's bytes, or null when the machine keeps only its 
 }
 function table(path){ /* name -> [id, group id] from /etc/passwd or /etc/group, where the machine has one */
   var n=PH.find(path,true),T=Object.create(null);
-  if(!n||n.type!=='f'||n.bin)return T;
-  PH.text(n).forEach(function(l){var f=String(l).split(':');if(f.length>3&&/^\d+$/.test(f[2]))T[f[0]]=[+f[2],+f[3]]});
+  if(n&&!n.bin)PH.colonRows(path).forEach(function(f){if(f.length>3&&/^\d+$/.test(f[2]))T[f[0]]=[+f[2],+f[3]]}); /* not one a program was copied over */
   return T;
 }
 
@@ -105,8 +104,8 @@ function download(name,parts,type){
   setTimeout(function(){URL.revokeObjectURL(u)},60000);
 }
 function tarName(){
-  var c=PH.catalog[PH.machine],d=new Date(),z=function(v){return String(v).padStart(2,'0')};
-  return 'phosphor-'+(PH.machine||'terminal')+(c&&c.year?'-'+c.year:'')+'-files-'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'.tar';
+  var c=PH.catalog[PH.machine],d=new Date();
+  return 'phosphor-'+(PH.machine||'terminal')+(c&&c.year?'-'+c.year:'')+'-files-'+d.getFullYear()+'-'+PH.p2(d.getMonth()+1)+'-'+PH.p2(d.getDate())+'.tar';
 }
 function baseName(p){return p.split('/').pop()||'file'}
 function plural(n,w){return n+' '+w+(n===1?'':'s')}

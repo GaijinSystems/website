@@ -1393,8 +1393,7 @@ P.command({names:['vi'],path:'/bin',noHelpFlag:function(p){return !!p.bash}, /* 
     if(P.profile.bsd43){edit43(a,'vi');return}
     var o={},f=a,V;
     if(P.profile.bash){ /* vim's -R (read only), -e (Ex mode), -N and -C ('nocompatible' or not), and -- before the files */
-      f=[];
-      for(var i=0;i<a.length;i++){var x=a[i];if(x==='--'){f=f.concat(a.slice(i+1));break}if(x==='-R')o.ro=true;else if(x==='-e')o.line=true;else if(x==='-N')o.nocp=true;else if(x==='-C')o.nocp=false;else f.push(x)}
+      for(var i=0;i<a.length;i++){var x=a[i];if(x==='--')break;if(x==='-R')o.ro=true;else if(x==='-e')o.line=true;else if(x==='-N')o.nocp=true;else if(x==='-C')o.nocp=false} /* the files: vimArgs's */
       var va=vimArgs(a);
       if(va.err){['VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Nov 04 2026 22:12:34)',va.err,'More info with: "vim -h"'].forEach(function(l){P.typeLine(l,'err')});P.status(1);return} /* mainerr() */
       if(va.no){P.typeLine(va.no,'err');P.queue(function(){P.status(2)});return} /* -g, -A, -H, -F: what this vim was built without, mch_exit(2) */

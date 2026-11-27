@@ -79,14 +79,14 @@ function bashAlias(W){ /* bash 5.2's alias builtin: each word is name=value, whi
     var k=x.indexOf('=');
     if(k>0){
       var nm=x.slice(0,k),to=x.slice(k+1).trim();
-      if(/[\s\/$`='"\\|&;()<>]/.test(nm)){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+"alias: `"+nm+"': invalid alias name",'err');return}
+      if(/[\s\/$`='"\\|&;()<>]/.test(nm)){P.typeLine(P.bashPre()+"alias: `"+nm+"': invalid alias name",'err');return}
       if(nm==='alias'){P.typeLine('alias: too dangerous to alias that.','err');return}
       if(!to){P.typeLine('usage: alias name=\'command\'','err');return}
       P.aliases=P.setAlias(P.aliases,[nm],to);
       return;
     }
     var hit=P.aliases.filter(function(y){return y.from.join(' ')===x})[0];
-    if(hit)P.typeLine(aliasRow(hit));else P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'alias: '+x+': not found','err');
+    if(hit)P.typeLine(aliasRow(hit));else P.typeLine(P.bashPre()+'alias: '+x+': not found','err');
   });
 }
 
@@ -96,11 +96,11 @@ P.command({names:['unalias'],noHelpFlag:true,enabled:function(p){return p.bash},
     function usage(){P.typeLine('unalias: usage: unalias [-a] name [name ...]','err');P.queue(function(){P.status(2)})}
     if(W[0]==='-a'){P.aliases=[];return}
     if(W[0]==='--')W=W.slice(1);
-    else if(/^-./.test(W[0]||'')){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'unalias: '+W[0].slice(0,2)+': invalid option','err');usage();return}
+    else if(/^-./.test(W[0]||'')){P.typeLine(P.bashPre()+'unalias: '+W[0].slice(0,2)+': invalid option','err');usage();return}
     if(!W.length){usage();return}
     W.forEach(function(x){
       var n=P.aliases.length;P.aliases=P.aliases.filter(function(y){return y.from.join(' ')!==x});
-      if(P.aliases.length===n){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'unalias: '+x+': not found','err');bad=true}
+      if(P.aliases.length===n){P.typeLine(P.bashPre()+'unalias: '+x+': not found','err');bad=true}
     });
     if(bad)P.queue(function(){P.status(1)});
   }});

@@ -124,6 +124,7 @@ function target(to,from){ /* copying or moving into a folder keeps the name */
    given (into a folder: folder/name). Debian's cp and mv in front of these take the options and loop over the sources; a.rec is cp's -r,
    a.verb its -v for what a folder holds, a.keep its -p, a.force its -f */
 function why(p){return P.why(p)}
+function openWhy(x){var n=P.find(x);return n&&n.type==='d'?'Is a directory':!P.find(P.dirOf(P.norm(x)))?'No such file or directory':'Permission denied'} /* why sort -o or uniq could not open x to write */
 function gnuSrc(who,x,nofollow){ /* the file named x, or null after saying why not: a name ending in / must be a folder */
   var n=P.find(x,true,false,nofollow);
   if(n&&/\/$/.test(x)&&n.type!=='d'&&!(n.type==='s'&&(P.find(x)||{}).type==='d'))n=null;
@@ -1084,15 +1085,18 @@ function gnuSort(g){ /* coreutils 9.7's sort.c: keys (-k POS1[,POS2], fields spl
     }else if(b.charAt(0)==='.')return 1;
     var pa=prefix(a),pb=prefix(b),r=rev(a,pa,b,pb);
     return r||pa===a.length&&pb===b.length?r:rev(a,a.length,b,b.length)}
-  function keycmp(a,b){
-    for(var i=0;i<keys.length;i++){var k=keys[i],x=a.slice(beg(a,k),Math.max(beg(a,k),lim(a,k))),y=b.slice(beg(b,k),Math.max(beg(b,k),lim(b,k))),d;
+  var KC=new Map(); /* each line's keys as keycmp compares them: the field's text, through txt() where the comparison uses it; worked out once a line */
+  function keysOf(s){var r=KC.get(s);if(r)return r;
+    r=keys.map(function(k){var p=beg(s,k),x=s.slice(p,Math.max(p,lim(s,k)));return k.n||k.h||k.g||k.M?x:txt(x,k)});KC.set(s,r);return r}
+  function keycmp(a,b){var A=keysOf(a),B=keysOf(b);
+    for(var i=0;i<keys.length;i++){var k=keys[i],x=A[i],y=B[i],d;
       if(k.n)d=num(x,y);
       else if(k.h)d=unit(x)-unit(y)||num(x,y);
       else if(k.g){var u=gnum(x),v=gnum(y);d=u===null?(v===null?0:-1):v===null?1:u<v?-1:u>v?1:u===v?0:v===v?-1:u===u?1:0}
       else if(k.M)d=mon(x)-mon(y);
-      else if(k.R){x=txt(x,k);y=txt(y,k);d=rnd(x)-rnd(y)||(x<y?-1:x>y?1:0)} /* compare_random: a salted digest of each key, so equal keys come together */
-      else if(k.V){x=txt(x,k);y=txt(y,k);d=vercmp(x,y)}
-      else{x=txt(x,k);y=txt(y,k);d=x<y?-1:x>y?1:0}
+      else if(k.R)d=rnd(x)-rnd(y)||(x<y?-1:x>y?1:0); /* compare_random: a salted digest of each key, so equal keys come together */
+      else if(k.V)d=vercmp(x,y);
+      else d=x<y?-1:x>y?1:0;
       if(d)return k.r?-d:d}
     return 0}
   function cmp(a,b){
@@ -1109,8 +1113,7 @@ function gnuSort(g){ /* coreutils 9.7's sort.c: keys (-k POS1[,POS2], fields spl
     if(uniq)S=S.filter(function(l,j){return !j||cmp(S[j-1],l)!==0});
     S=rawAs(L,S);
     if(!o.length){P.say(S);return}
-    if(!P.writeFile(o[0],S,false)){var n=P.find(o[0]);
-      bad('open failed: '+o[0]+': '+(n&&n.type==='d'?'Is a directory':!P.find(P.dirOf(P.norm(o[0])))?'No such file or directory':'Permission denied'))}
+    if(!P.writeFile(o[0],S,false))bad('open failed: '+o[0]+': '+openWhy(o[0]))
   });
 }
 var UNIQLONG=['count:0c','repeated:0d','all-repeated:2D','group:2group','ignore-case:0i','unique:0u','skip-fields:1f','skip-chars:1s','check-chars:1w','zero-terminated:0z','help:0help','version:0version']; /* coreutils 9.7's uniq */
@@ -1146,7 +1149,7 @@ function gnuUniq(g){ /* coreutils 9.7's uniq.c: -f fields and -s characters skip
   if(v.f&&(skipF=size('f','invalid number of fields to skip'))<0)return;
   if(v.s&&(skipC=size('s','invalid number of bytes to skip'))<0)return;
   if(v.w&&(check=size('w','invalid number of bytes to compare'))<0)return;
-  function usage(m){P.typeLine('uniq: '+m,'err');P.typeLine("Try 'uniq --help' for more information.",'err');P.queue(function(){P.status(1)})}
+  function usage(m){P.tryHelp('uniq',m,1)}
   if(g.ops.length>2){usage('extra operand ‘'+g.ops[2]+'’');return}
   if(grp>=0&&(used||count)){usage('--group is mutually exclusive with -c/-d/-D/-u');return}
   if(count&&later){usage('printing all duplicated lines and repeat counts is meaningless');return}
@@ -1173,7 +1176,7 @@ function gnuUniq(g){ /* coreutils 9.7's uniq.c: -f fields and -s characters skip
     }
     O=rawAs(L,O);
     if(!out){P.say(O);return}
-    if(!P.writeFile(out,O,false)){var o=P.find(out);P.typeLine('uniq: '+out+': '+(o&&o.type==='d'?'Is a directory':!P.find(P.dirOf(P.norm(out)))?'No such file or directory':'Permission denied'),'err');P.queue(function(){P.status(1)})}
+    if(!P.writeFile(out,O,false)){P.typeLine('uniq: '+out+': '+openWhy(out),'err');P.queue(function(){P.status(1)})}
   });
 }
 function count(a,dflt){var m=flags(a).match(/\d+/);return m?+m[0]:dflt}
@@ -1309,8 +1312,8 @@ function gnuTail(w){ /* GNU tail: -n [+]NUM and -c [+]NUM (+NUM: from that line 
         if(c==='q'){q=true;continue}
         if(c==='v'){v=true;continue}
         if(c==='f'||c==='F'||c==='z'||/\d/.test(c))continue;
-        if(c==='s'){if(j+1>=x.length&&++i>=w.length){P.typeLine("tail: option requires an argument -- 's'",'err');P.typeLine("Try 'tail --help' for more information.",'err');P.queue(function(){P.status(1)});return}break} /* -s N: how long it sleeps between looks when following */
-        P.typeLine("tail: invalid option -- '"+c+"'",'err');P.typeLine("Try 'tail --help' for more information.",'err');P.queue(function(){P.status(1)});return;
+        if(c==='s'){if(j+1>=x.length&&++i>=w.length){P.tryHelp('tail',"option requires an argument -- 's'",1);return}break} /* -s N: how long it sleeps between looks when following */
+        P.tryHelp('tail',"invalid option -- '"+c+"'",1);return;
       }
       continue;
     }
@@ -1869,16 +1872,16 @@ builtin(['read'],function(a,raw,words){
         var ch=x.charAt(j);
         if('adinNptu'.indexOf(ch)>=0){
           var v=j+1<x.length?x.slice(j+1):N.shift();
-          if(v===undefined){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: -'+ch+': option requires an argument','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
+          if(v===undefined){P.typeLine(P.bashPre()+'read: -'+ch+': option requires an argument','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
           o[ch]=v;break;
         }
-        if('ers'.indexOf(ch)<0){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: -'+ch+': invalid option','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
+        if('ers'.indexOf(ch)<0){P.typeLine(P.bashPre()+'read: -'+ch+': invalid option','err');P.typeLine(USE,'err');P.queue(function(){P.status(2)});return}
         o[ch]=true;
       }
     }
   }
   if(dash()&&!N.length){P.typeLine(P.bashAt()+'read: arg count','err');P.status(2);return} /* dash's read needs a name */
-  function notId(k){if(bash){P.typeLine((P.bourne.dash()?'bash: ':P.bashAt())+'read: `'+k+"': not a valid identifier",'err');P.status(1)}else P.failed(k+': is not an identifier')}
+  function notId(k){if(bash){P.typeLine(P.bashPre()+'read: `'+k+"': not a valid identifier",'err');P.status(1)}else P.failed(k+': is not an identifier')}
   if(N.length&&!ID.test(N[0])){notId(N[0]);return} /* the first name is looked at before it reads (V7's readvar, bash's read) */
   var esc=!(bash&&o.r),C=[],eof=false,more=false,cut=false; /* C: the line's characters, {c, q}: q when a backslash quoted it; more: a line that goes on */
   function next(then){ /* cut: the input ended in the middle of this line, with no newline: it is read, and read still says end of input (bash, V7's readvar) */
