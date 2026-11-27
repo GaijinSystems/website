@@ -448,6 +448,10 @@ function start(){
 
 function build(){
 var CAT=PH.machine&&PH.catalog[PH.machine]; /* the machine's catalog entry; none when the page lists its machine's files itself */
+/* SS: what the terminal and the shell both read and change, kept in one object so that each side reaches it the same way.
+   Each is given its first value where it was declared before, with what it is. By group:
+     glass    bufNode MODE OPEN READ KEYS promptFn TTYH hist hi ASIDE */
+var SS={};
 
 /* ---------- content (parsed from every Phosphor.content block, in load order) ---------- */
 var SITE=(location.hostname||'').toLowerCase(); /* the real server this page came from ('' when opened as a file) */
@@ -657,15 +661,15 @@ function announce(s){
   trim(log,50);
 }
 var coarse=matchMedia('(pointer:coarse)').matches,TAPHINT='(tap the screen for a keyboard.)'; /* a touch screen, and what the welcome then says */
-var chain=Promise.resolve(),buf='',bufNode=null,bufTail=null,hist=[],hi=0,HMAX=50; /* what was typed, for !n and the arrows: the last HMAX lines */
+var chain=Promise.resolve(),buf='',bufTail=null,HMAX=50;SS.bufNode=null;SS.hist=[];SS.hi=0; /* what was typed, for !n and the arrows: the last HMAX lines */
 if(PROFILE.title)document.title=PROFILE.title;
 var badge=$('.badge');if(badge)badge.textContent=PROFILE.badge;
 
 /* Output runs through one queue, in order. A step's own queue() calls run inside that step, before
    the next step, so a stage of a pipeline finishes all its output before the next stage starts.
    Ctrl-C bumps GEN: steps queued before it are skipped, unless they must always run (prompts). */
-var GEN=0,inner=null,wakers=[],ASIDE=null,FGP=null; /* ASIDE: the aside() a step belongs to, or null for the one queue. FGP: the foreground pipeline ^Z can stop (fgProc) */
-function owner(){return ASIDE&&ASIDE.job||inner&&inner.proc} /* the job a step is part of, or the foreground pipeline ^Z can stop */
+var GEN=0,inner=null,wakers=[],FGP=null;SS.ASIDE=null; /* ASIDE: the aside() a step belongs to, or null for the one queue. FGP: the foreground pipeline ^Z can stop (fgProc) */
+function owner(){return SS.ASIDE&&SS.ASIDE.job||inner&&inner.proc} /* the job a step is part of, or the foreground pipeline ^Z can stop */
 function jobOf(x){return x&&(x.resume?x:x.job)} /* a job, or a foreground pipeline's job */
 function wakeList(){var o=owner();return o?o.wakers:wakers} /* a background job's waits are its own: ^C does not end them */
 function sleep(ms){var own=owner()||null;if(ms>0&&pipeWait())return Promise.resolve();return new Promise(function(r){ /* a write that met SIGPIPE: the process is gone, and so is its sleep */
@@ -678,19 +682,19 @@ function sleep(ms){var own=owner()||null;if(ms>0&&pipeWait())return Promise.reso
 })}
 var TTY={}; /* thrown by what wants the terminal (a read, the full screen) in a background job: the job stops there */
 function queue(fn,always){
-  var g=GEN,side=ASIDE,pr=inner&&inner.proc||null,ks=inner&&inner.ks||null,pc=inner&&inner.pc||null,oops=function(e){console.error(e)},step=function(){ /* pc: the pipeline stage it is part of (pipeNext) */
+  var g=GEN,side=SS.ASIDE,pr=inner&&inner.proc||null,ks=inner&&inner.ks||null,pc=inner&&inner.pc||null,oops=function(e){console.error(e)},step=function(){ /* pc: the pipeline stage it is part of (pipeNext) */
     var job=side&&side.job||pr&&pr.job||null,sd=side||job&&job.side||null; /* pr: the foreground pipeline it is part of, which a ^Z makes a job (fgProc) */
     if(job?job.dead&&always!==2:g!==GEN&&!always||side&&side.stopped&&!always)return; /* a job goes on after ^C, until it is killed; then none of its steps run but a redirection's write */
     if(ks&&!always&&ksDead(ks))return; /* ks: the command of the line it belongs to, which a ^C may have ended alone (ksOpen) */
     if(job&&job.state==='Stopped')return stopWait(job).then(step); /* kill -STOP: its next step waits for fg, bg or kill -CONT */
     var sc={p:null,proc:pr,race:null,ks:ks,pc:pc};
     function once(){ /* a job's step runs with the job's own directory, variables, output and status; once it stops for the terminal, again when it is resumed */
-      var saved=inner,was=ASIDE,fg=null,ret;
-      inner=sc;ASIDE=sd;
+      var saved=inner,was=SS.ASIDE,fg=null,ret;
+      inner=sc;SS.ASIDE=sd;
       if(job){fg=procGet();procPut(job.ctx)}
       try{ret=fn()}
       catch(e){if(tooDeep(e)){deepSay();return}if(e!==TTY||!job)throw e;ret=Promise.reject(e)}
-      finally{inner=saved;ASIDE=was;if(fg){job.ctx=procGet();procPut(fg)}}
+      finally{inner=saved;SS.ASIDE=was;if(fg){job.ctx=procGet();procPut(fg)}}
       return job?Promise.resolve(ret).catch(function(e){if(e!==TTY)throw e;return ttyStop(job).then(function(go){if(go)return once()})}):ret;
     }
     return Promise.resolve(once()).then(function(){return sc.race?Promise.race([sc.p,sc.race]):sc.p}); /* race: a ^Z lets the shell go on */
@@ -707,8 +711,8 @@ function aside(fn,job){ /* job: a background job's own queue (see startJob) */
   var h={p:Promise.resolve(),stopped:false,gen:GEN,over:false,job:job||null,
     stop:function(){h.stopped=true;return h.p},end:function(){return h.p},
     live:function(){return !h.stopped&&!h.over&&h.gen===GEN}};
-  var was=ASIDE,saved=inner;ASIDE=h;inner=null;
-  try{queue(fn)}finally{ASIDE=was;inner=saved}
+  var was=SS.ASIDE,saved=inner;SS.ASIDE=h;inner=null;
+  try{queue(fn)}finally{SS.ASIDE=was;inner=saved}
   h.p.then(function(){h.over=true});
   return h;
 }
@@ -721,18 +725,18 @@ var DEVAL=0; /* dash running eval's line: a command it cannot find is named as e
 function deadline(ms,fired){ /* in a step: what it queues from now on (the program timeout(1) starts) is ended after ms as a signal would end it:
                                     a sleep or a read it is in ends, and the rest of its steps do not run; fired() then says what the status is.
                                     Call what this returns once it is all queued. Not in a background job or a pipeline's own queue: there it runs on */
-  if(ASIDE||!inner)return function(){};
+  if(SS.ASIDE||!inner)return function(){};
   var end=ksOpen(),k=inner.ks,over=false,t;
   (function arm(left){t=setTimeout(left>2147483647?function(){arm(left-2147483647)}:function(){ /* setTimeout waits 2^31-1 ms (24.8 days) at most: a longer time in parts */
     if(over)return;
     k.dead=true;k.then=function(){fired()};
     wakers.concat(FGP?FGP.wakers:[]).forEach(function(w){w()});
-    if(READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)OPEN=ln} /* what comes next goes on where the cursor was */
+    if(SS.READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)SS.OPEN=ln} /* what comes next goes on where the cursor was */
   },Math.min(left,2147483647))})(ms);
   return function(){queue(function(){over=true;clearTimeout(t)},2);end()};
 }
 function ksOpen(){ /* in a step: what it queues from now on is one command; call what this returns once it is all queued */
-  if(ASIDE||!inner)return function(){};
+  if(SS.ASIDE||!inner)return function(){};
   var k={up:inner.ks||null,dead:false,then:null};inner.ks=k;KS.push(k);
   return function(){queue(function(){var i=KS.indexOf(k);if(i>=0)KS.splice(i,1);inner.ks=k.up;if(k.dead){STATUS=130;SIGLIVE=true;if(k.then){var f=k.then;k.then=null;f()}}},2)}; /* a command ^C ended dies of SIGINT; then: what the shell does once it is gone. 2: in a job killed meanwhile too */
 }
@@ -1064,7 +1068,7 @@ function shownText(d){var s='';d.childNodes.forEach(function(n){if(n!==cursor)s+
 function typeLine(text,cls,cb,opt){
   opt=opt||{};
   return queue(function(){return new Promise(function(res0){
-    var gen=GEN,burst=1,side=ASIDE,job=ASIDE&&ASIDE.job,res=res0,own=inner&&inner.proc,ks=inner&&inner.ks; /* side: whose line this is, even when its turn comes later; own: the foreground pipeline's */
+    var gen=GEN,burst=1,side=SS.ASIDE,job=SS.ASIDE&&SS.ASIDE.job,res=res0,own=inner&&inner.proc,ks=inner&&inner.ks; /* side: whose line this is, even when its turn comes later; own: the foreground pipeline's */
     text=typeof text==='function'?text():text;if(ARGV0&&typeof text==='string')text=PH.argv0(text,ARGV0); /* a function = text worked out when its turn comes (ping) */
     if(cls==='err')STATUS=1;
     var to=opt.glass?null:cls!=='err'?SINK:ERRSINK!==GLASS?ERRSINK:null; /* a pipe or a file; errors still go to the glass, unless 2>file or 2>&1. glass: the terminal, whatever is SINK now */
@@ -1083,7 +1087,7 @@ function typeLine(text,cls,cb,opt){
     res=function(){if(freed)return;freed=true;GL.n--;if(job)GL.bg--;glassNext();res0()};
     if(gone()){res();return}
     text=UP(text);
-    var above=side&&bufNode?bufBox(bufNode).parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
+    var above=side&&SS.bufNode?bufBox(SS.bufNode).parentNode:null,more=!above&&SS.OPEN&&SS.OPEN===out.lastElementChild?SS.OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
     var vt=null,keep=null; /* a Unix machine's glass: the control characters in it as the terminal takes them (vtLine) */
     if(!TELE.on&&!PROFILE.noUnix&&!opt.href&&(VTCTL.test(text=String(text))||/[\u0001-\u0005]/.test(text)&&isData(text)||more&&more.vtCol!==undefined||vtOn())){
       var was=more?shownText(more):'';
@@ -1093,7 +1097,7 @@ function typeLine(text,cls,cb,opt){
       text=vt.s+(!opt.open&&/\n$/.test(vt.s)?' ':''); /* a last row left empty still shows */
     }
     if(keep!==null){Array.from(more.childNodes).forEach(function(n){if(n!==cursor)n.remove()});more.appendChild(document.createTextNode(keep))}
-    var d=more||document.createElement('div'),host=d;if(vt&&opt.open&&vt.col!==vt.end)d.vtCol=vt.col;else delete d.vtCol;OPEN=null;if(more&&JOIN===more)JOIN=null;d.opening=!!opt.open; /* opening: what is going out now leaves the line open */
+    var d=more||document.createElement('div'),host=d;if(vt&&opt.open&&vt.col!==vt.end)d.vtCol=vt.col;else delete d.vtCol;SS.OPEN=null;if(more&&JOIN===more)JOIN=null;d.opening=!!opt.open; /* opening: what is going out now leaves the line open */
     if(!more)d.className='line'+(cls?' '+cls:'')+(opt.row?' row':'');
     /* indent: left margin for the whole line; hang: extra margin for wrapped continuation lines only */
     if(opt.indent||opt.hang){d.style.paddingLeft=((opt.indent||0)+(opt.hang||0))+'ch';if(opt.hang)d.style.textIndent=(-opt.hang)+'ch'}
@@ -1113,7 +1117,7 @@ function typeLine(text,cls,cb,opt){
         if(TELE.on&&!opt.open&&!crlf){crlf=true;ttReturn();setTimeout(step,TT_NL);return} /* the newline goes out as CR LF, and cr1 waits for the carriage */
         scrollBottom();
         announce(pre+plain(text.replace(/\u0003[^\u0004]*(\u0004|$)/g,' ')));
-        if(opt.open&&!above&&d===out.lastElementChild)OPEN=JOIN=d; /* echo -n: what comes next, and the prompt, go on in this line */
+        if(opt.open&&!above&&d===out.lastElementChild)SS.OPEN=JOIN=d; /* echo -n: what comes next, and the prompt, go on in this line */
         if(cb)cb();res();return;
       }
       var ch=text.charAt(i++);
@@ -1204,33 +1208,33 @@ function cutText(el,n){ /* el's text from its n-th character on goes (the cursor
     n-=l;
   });
 }
-var MODE='shell',JOIN=null,OPEN=null; /* shell | login | password (password input is not echoed). JOIN: the line the next prompt goes on in (interrupt); OPEN: a line of output left open (echo -n), which the next output goes on in */
+var JOIN=null;SS.MODE='shell';SS.OPEN=null; /* shell | login | password (password input is not echoed). JOIN: the line the next prompt goes on in (interrupt); OPEN: a line of output left open (echo -n), which the next output goes on in */
 var AHEAD=[]; /* keys typed between one key read and the next of a program that reads every key */
 function ahead(){var f=function(k){AHEAD.push(k)};f.all=true;f.ahead=true;return f}
 function showPrompt(p,mode,rev){ /* rev: the prompt in reverse video (a program that puts standout around it) */
-  if(KEYS&&KEYS.ahead)KEYS=null;
+  if(SS.KEYS&&SS.KEYS.ahead)SS.KEYS=null;
   if(AHEAD.length){ /* the program has ended (a key read has taken its own already): what was typed ahead goes to the next line read, up to a RETURN, which ends it */
     var A=AHEAD.splice(0),e=A.indexOf('Enter'),t=A.slice(0,e<0?A.length:e).filter(function(k){return k.length===1}).join('');
     if(t||e>=0)setTimeout(function(){setBuf(buf+t);if(e>=0)submit()},0);
   }
-  MODE=mode||'shell';OPEN=null; /* what comes after the prompt and what is typed starts a line of its own */
+  SS.MODE=mode||'shell';SS.OPEN=null; /* what comes after the prompt and what is typed starts a line of its own */
   if(p)announce(UP(p)); /* login: and Password: ask for something; the shell prompt is just noise */
   var d=JOIN&&JOIN===out.lastElementChild?JOIN:document.createElement('div');d.className='line';d.cut=d===JOIN&&!!d.attnCut;JOIN=null; /* after the text cut short, when nothing came between; cut: by an attention (ATTN OFF), not an echo -n */
   OVR='';if(d.vtCol!==undefined){ /* the open line's cursor was moved back (a CR, a BS): the prompt and what is typed go over its text from there, as on the terminal */
     var was=shownText(d);
     var at=was.lastIndexOf('\n')+1+d.vtCol;OVR=was.slice(at);cutText(d,at);delete d.vtCol;
   }
-  if(MODE!=='read')HIDE=false;
-  bufNode=document.createTextNode(shownBuf());bufTail=document.createTextNode(''); /* bufTail: what is typed after the caret, beyond the cursor */
-  var pt=document.createTextNode(UP(p==null?(DASH&&BSH.length?(ST.user==='root'?'# ':'$ '):RP?PROFILE.rootPrompt:shTop()?'$ ':promptFn?promptFn():PROFILE.prompt):p));
+  if(SS.MODE!=='read')HIDE=false;
+  SS.bufNode=document.createTextNode(shownBuf());bufTail=document.createTextNode(''); /* bufTail: what is typed after the caret, beyond the cursor */
+  var pt=document.createTextNode(UP(p==null?(DASH&&BSH.length?(ST.user==='root'?'# ':'$ '):RP?PROFILE.rootPrompt:shTop()?'$ ':SS.promptFn?SS.promptFn():PROFILE.prompt):p));
   var vk=!TELE.on&&!PROFILE.noUnix?vtK():'';OVR=OVR.slice(pt.data.length); /* vk: the attributes a program left the terminal in, which the prompt is written in */
   if(rev&&pt.data){var rs=document.createElement('span');rs.className='rev';rs.appendChild(pt);d.appendChild(rs)}else if(vk&&pt.data){var ks=document.createElement('span');ks.className=kCls(vk);ks.appendChild(pt);d.appendChild(ks)}else d.appendChild(pt);
-  if(vk)[bufNode,bufTail].forEach(function(n){var w=document.createElement('span');w.className=kCls(vk);w.bufBox=true;w.appendChild(n)}); /* and what is typed is echoed in them (xterm's WriteText: every character in the current flags) */
-  d.appendChild(bufBox(bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
-  if(TELE.on){ttStrikes(pt.data);bufNode.data=shownBuf()} /* typeahead, echoed from where the prompt leaves the carriage */
+  if(vk)[SS.bufNode,bufTail].forEach(function(n){var w=document.createElement('span');w.className=kCls(vk);w.bufBox=true;w.appendChild(n)}); /* and what is typed is echoed in them (xterm's WriteText: every character in the current flags) */
+  d.appendChild(bufBox(SS.bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
+  if(TELE.on){ttStrikes(pt.data);SS.bufNode.data=shownBuf()} /* typeahead, echoed from where the prompt leaves the carriage */
   else renderBuf(); /* typeahead with the caret moved back: the cursor where it is */
   out.appendChild(d);trim(out,240);term.classList.add('idle');scrollBottom();
-  if(LATE.length&&MODE==='shell')late(d);
+  if(LATE.length&&SS.MODE==='shell')late(d);
 }
 var LATE=[]; /* what a process that outlived its command writes once the shell's prompt is out (afterPrompt) */
 function afterPrompt(lines){ /* lines (lines.open: no newline after the last) from a process the command left behind, as a forked child that
@@ -1239,21 +1243,21 @@ function afterPrompt(lines){ /* lines (lines.open: no newline after the last) fr
                                 (the shell does not know the terminal has been written on). Given while the shell already waits at its
                                 prompt (a process running on after its command), they go there at once */
   LATE.push(lines);
-  if(MODE==='shell'&&bufNode&&bufNode.parentNode&&term.classList.contains('idle'))late(bufBox(bufNode).parentNode);
+  if(SS.MODE==='shell'&&SS.bufNode&&SS.bufNode.parentNode&&term.classList.contains('idle'))late(bufBox(SS.bufNode).parentNode);
 }
 function late(d){
   var L=[].concat.apply([],LATE),open=!!LATE[LATE.length-1].open;LATE=[];
   if(!L.length)return;
   L.forEach(function(l,i){
     var t=UP(lineOf(l)[0]);
-    if(!i){d.insertBefore(document.createTextNode(t),bufBox(bufNode));return} /* straight after the prompt; anything typed ahead goes on below */
+    if(!i){d.insertBefore(document.createTextNode(t),bufBox(SS.bufNode));return} /* straight after the prompt; anything typed ahead goes on below */
     var n=document.createElement('div');n.className='line';n.appendChild(document.createTextNode(t));out.appendChild(n);d=n;
   });
   if(!open){var n=document.createElement('div');n.className='line';out.appendChild(n);d=n}
-  d.appendChild(bufBox(bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
+  d.appendChild(bufBox(SS.bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
   renderBuf();trim(out,240);scrollBottom();
 }
-var promptFn=null; /* a machine whose prompt changes as you go */
+SS.promptFn=null; /* a machine whose prompt changes as you go */
 function prompt(p,mode){queue(function(){psubGone();return ttFree(function(){shellPrompt(p,mode)})},true)}
 function ttFree(fn){ /* fn once the teletype's carriage is back from a RETURN */
   var w=TELE.on?TELE.free-Date.now():0;
@@ -1286,26 +1290,26 @@ function readKey(p,trap,quiet,o){ /* one keypress, no return needed. Call it fro
   return new Promise(function(res){
     var h=hold(),got=function(k){
       if(!all&&k.length!==1&&k!=='Enter'&&k!=='C-c')return;
-      KEYS=all?ahead():null;letGo(h); /* a program that reads every key: what is typed before its next read waits for it, as the tty's input queue kept it */
+      SS.KEYS=all?ahead():null;letGo(h); /* a program that reads every key: what is typed before its next read waits for it, as the tty's input queue kept it */
       if(k==='C-c'&&!trap){leavePrompt();interrupt();res(k);return}
       if(k.length===1&&!quiet)atCursor(TELE.on?ttPrint(k):k);
       var ln=quiet&&cursor.parentNode;
       leavePrompt();
-      if(ln&&ln===out.lastElementChild)OPEN=ln;
+      if(ln&&ln===out.lastElementChild)SS.OPEN=ln;
       res(k);
     };
     got.all=all;
-    h.show=function(){if(quiet&&!p&&OPEN&&OPEN===out.lastElementChild)JOIN=OPEN;var A=AHEAD.splice(0);showPrompt(p==null?'':p,'read');KEYS=got;if(all&&A.length){AHEAD=A.slice(1);got(A[0])}};
-    h.hide=h.kill=function(){if(KEYS===got){KEYS=null;leavePrompt()}};
+    h.show=function(){if(quiet&&!p&&SS.OPEN&&SS.OPEN===out.lastElementChild)JOIN=SS.OPEN;var A=AHEAD.splice(0);showPrompt(p==null?'':p,'read');SS.KEYS=got;if(all&&A.length){AHEAD=A.slice(1);got(A[0])}};
+    h.hide=h.kill=function(){if(SS.KEYS===got){SS.KEYS=null;leavePrompt()}};
     h.show();
   });
 }
 /* What has the terminal now, a read or a full screen: ^Z puts it aside with its job (hide) and fg gives it back (show); a kill ends it */
-var TTYH=null;
-function hold(){var h={owner:owner()||FGJOB||FGP};TTYH=h;return h} /* whose it is: the step's job or foreground pipeline, else (in a promise after a step, as input's reads are) the foreground job's */
-function letGo(h){if(TTYH===h)TTYH=null} /* done with the terminal */
+SS.TTYH=null;
+function hold(){var h={owner:owner()||FGJOB||FGP};SS.TTYH=h;return h} /* whose it is: the step's job or foreground pipeline, else (in a promise after a step, as input's reads are) the foreground job's */
+function letGo(h){if(SS.TTYH===h)SS.TTYH=null} /* done with the terminal */
 function owns(job,h){return !!h&&!!h.owner&&jobOf(h.owner)===job}
-var HIDE=false,READ=null,TRAP=false,INT='\u0003',RO={}; /* a program is waiting for a line from the keyboard; RO: that read's options */
+var HIDE=false,TRAP=false,INT='\u0003',RO={};SS.READ=null; /* a program is waiting for a line from the keyboard; RO: that read's options */
 function readLine(p,trap,hidden,o){ /* one line from the keyboard, or null at ^D or ^C. Call it from inside a queued step.
                               trap: the program deals with ^C itself, and gets INT. o: {esc: the echo of ESCAPE, which then ends
                               the line, given with \u001b at its end (a program that takes ESCAPE as a break character);
@@ -1314,12 +1318,12 @@ function readLine(p,trap,hidden,o){ /* one line from the keyboard, or null at ^D
   if(ttyWant('input')||pipeWait())return Promise.resolve(null); /* a background job's /dev/null; a writer waiting here lets its reader read */
   return new Promise(function(res){
     var h=hold(),got=function(v){letGo(h);res(v)};
-    h.show=function(){READ=got;TRAP=!!trap;HIDE=!!hidden;RO=o||{};showPrompt(p==null?'':p,'read',RO.rev)};
-    h.hide=h.kill=function(){if(READ===got){READ=null;leavePrompt()}};
+    h.show=function(){SS.READ=got;TRAP=!!trap;HIDE=!!hidden;RO=o||{};showPrompt(p==null?'':p,'read',RO.rev)};
+    h.hide=h.kill=function(){if(SS.READ===got){SS.READ=null;leavePrompt()}};
     h.show();
   });
 }
-function endRead(v){if(READ&&bufNode&&MODE==='read'){var ln=bufBox(bufNode).parentNode;finishRead(v);if(ln&&ln===out.lastElementChild)OPEN=JOIN=ln}} /* the line ended by the program, not by a key (an alarm): what has been typed stays on the glass,
+function endRead(v){if(SS.READ&&SS.bufNode&&SS.MODE==='read'){var ln=bufBox(SS.bufNode).parentNode;finishRead(v);if(ln&&ln===out.lastElementChild)SS.OPEN=JOIN=ln}} /* the line ended by the program, not by a key (an alarm): what has been typed stays on the glass,
                                                                     and as no RETURN was typed the terminal echoed no newline, so what comes next goes on in that line (the tty driver echoes only what is typed: unverified (source)) */
 function ask(p,then,trap,hidden,o){ /* readLine, then carry on with what was typed */
   var l;
@@ -1327,7 +1331,7 @@ function ask(p,then,trap,hidden,o){ /* readLine, then carry on with what was typ
   queue(function(){return then(l)});
 }
 /* The glass as a screen: a program draws whole lines, and every key comes to it. Used by vi. */
-var KEYS=null;
+SS.KEYS=null;
 function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (the view dragged aside); onResize if not given */
   ttyWant('output');
   var el=document.createElement('div');el.id='full';
@@ -1338,10 +1342,10 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
   });
   /* content wider than the glass: a sideways drag pans the view, and the next key or a resize goes back to following the cursor */
   var U=-1,cw=8,view={at:0,max:0},next=null,drag=null,glide=0;
-  var mine=function(k){if(U>=0){follow();again()}keys(k)},h=hold(),shut=false,ctx=inner;KEYS=mine; /* ctx: the step the program runs in, where what it starts (S.capture, S.shell) runs */
+  var mine=function(k){if(U>=0){follow();again()}keys(k)},h=hold(),shut=false,ctx=inner;SS.KEYS=mine; /* ctx: the step the program runs in, where what it starts (S.capture, S.shell) runs */
   mine.all=!!keys.all; /* keys.all: it takes Home, End, Delete, Insert, the function keys and Alt (M-x) too */
-  h.hide=function(){h.off=true;if(KEYS===mine)KEYS=null;el.remove();edge.forEach(function(d){d.hidden=true});out.style.display='';term.scrollTop=term.scrollHeight;T.forEach(halt)}; /* off the glass, kept as it is: a stopped process, whose timers wait */
-  h.show=function(){if(shut)return;h.off=false;T.forEach(arm);term.appendChild(el);out.style.display='none';term.classList.remove('idle');KEYS=mine;size();again()};
+  h.hide=function(){h.off=true;if(SS.KEYS===mine)SS.KEYS=null;el.remove();edge.forEach(function(d){d.hidden=true});out.style.display='';term.scrollTop=term.scrollHeight;T.forEach(halt)}; /* off the glass, kept as it is: a stopped process, whose timers wait */
+  h.show=function(){if(shut)return;h.off=false;T.forEach(arm);term.appendChild(el);out.style.display='none';term.classList.remove('idle');SS.KEYS=mine;size();again()};
   h.kill=function(){S.close()};h.out=true;
   redraw=redraw||onResize;
   var said='',T=[],S={
@@ -1411,13 +1415,13 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
         queue(function(){execLine(cmd)});
         if(o.after)queue(function(){say(o.after)});
         if(o.prompt)queue(function(){return readKey(o.prompt,true,false,{all:true}).then(function(x){k=x})});
-        queue(function(){if(shut)return;TTYH=h;h.show();if(then)guard(function(){then(k)})},true);
+        queue(function(){if(shut)return;SS.TTYH=h;h.show();if(then)guard(function(){then(k)})},true);
       }finally{inner=was}
     },
     close:function(){
       if(shut)return;shut=true;letGo(h);
       while(T.length)S.cancel(T[0]);
-      if(KEYS===mine)KEYS=null;follow();window.removeEventListener('resize',size);
+      if(SS.KEYS===mine)SS.KEYS=null;follow();window.removeEventListener('resize',size);
       if(window.visualViewport)visualViewport.removeEventListener('resize',size);
       el.remove();edge.forEach(function(d){d.remove()});if(!h.off)out.style.display='';refit();
       term.scrollTop=term.scrollHeight;
@@ -1449,8 +1453,8 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
     S.cols=Math.max(20,cw>0?Math.floor(w/cw+.01):80);
     S.rows=Math.max(5,Math.floor(h/lh+.01));
   }
-  function size(){follow();measure();if(onResize&&KEYS)onResize()}
-  function again(){if(KEYS&&redraw)redraw()}
+  function size(){follow();measure();if(onResize&&SS.KEYS)onResize()}
+  function again(){if(SS.KEYS&&redraw)redraw()}
   function follow(){U=-1;drag=null;cancelAnimationFrame(glide)}
   function to(u){ /* the view dragged to column u */
     U=Math.max(0,Math.min(view.max,u));
@@ -2135,8 +2139,8 @@ function resetStore(all,settings){
 var GONE=Symbol('HOME unset'),ENV=Object.assign(Object.create(null),{PATH:':/bin:/usr/bin',TERM:'p9',[GONE]:false}),CSHV=Object.create(null),CSHW=Object.create(null); /* CSHV: csh's own variables, from set */
 Object.assign(PH,{ /* what commands and machine hooks may use */
   profile:PROFILE,st:ST,cmds:CMDS,man:MAN,paths:PATHS,help:function(){return HELP.slice()},coarse:coarse,tapHint:TAPHINT,own:function(n){return has(OWN,n)},
-  hist:function(){return hist.slice()},setHist:function(L){hist=L.slice(-HMAX);hi=hist.length}, /* a shell's history -c, -d or -s */
-  setPrompt:function(f){promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,prp:prp,bashOpts:bashOpts,bashHelpOpt:bashHelpOpt,stopSelf:stopSelf,getopts:bashGetopts,evalTyped:evalTyped,feedTyped:feedTyped,failed:failed,shvars:CSHV,shwords:CSHW,
+  hist:function(){return SS.hist.slice()},setHist:function(L){SS.hist=L.slice(-HMAX);SS.hi=SS.hist.length}, /* a shell's history -c, -d or -s */
+  setPrompt:function(f){SS.promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,prp:prp,bashOpts:bashOpts,bashHelpOpt:bashHelpOpt,stopSelf:stopSelf,getopts:bashGetopts,evalTyped:evalTyped,feedTyped:feedTyped,failed:failed,shvars:CSHV,shwords:CSHW,
   /* what a game keeps between visits, in this browser only; false or null when the browser refuses. Each key a machine
      reads or writes is noted as that machine's (noteKey), so the power button's reset can clear it */
   saved:function(k){var v;try{v=JSON.parse(localStorage.getItem('phosphor-9/'+k))}catch(e){return null}if(v!==null)noteKey(k);return v},
@@ -2158,7 +2162,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
       return new Promise(function(){
         term.classList.remove('idle');
         $('#crt').classList.add('off');
-        KEYS=function(){location.reload()};
+        SS.KEYS=function(){location.reload()};
       });
     });
   },
@@ -2210,7 +2214,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   connectTo:function(id){var q=new URLSearchParams(location.search);q.set('machine',id);location.search=q.toString()}, /* a cold start on that machine */
   reboot:function(){location.reload()}, /* the power button's quick press: a reload, which keeps what is saved */
-  columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
+  columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)SS.OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
   dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},cshKid:cshKid,cshKids:function(){return CSHKID},capture:function(cmd,input,then){capture(cmd,then,input)}, /* in a step: cmd run as a child, reading input (lines, or nothing), then(the lines it printed) */
   limit:function(ms,cmd,then){limit(ms,cmd,then)}, /* in a step: cmd run as a process of its own, stopped if it is still going after ms (coreutils' timeout): then(timedOut) */symlink:symlink,
   ownEnv:function(on){var was=OWNENV;OWNENV=on;return was},envRows:function(){return Object.keys(PH.env).sort().map(function(k){return k+'='+PH.env[k]})},
@@ -2252,18 +2256,18 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     canLeave:function(){return !!(BSH.length&&BSH[BSH.length-1].tty&&!SUB&&!SCRIPTS&&!(RP&&RP.su&&RP.bsh>=BSH.length))}}, /* would leave() end a shell started at the terminal */
   subshell:function(){return SUB>0},subExit:function(a){if(!SUBSH||SUB!==SUBSH)return false;STATUS=a[0]===undefined?PREV:(parseInt(a[0],10)||0)&255;LOOP='exit';return true}, /* exit in ( ): that process ends */forked:forked,deadline:deadline,inEval:function(d){DEVAL=Math.max(0,DEVAL+d)},pidNow:function(){var p=PIDNOW;PIDNOW=null;return p},source:function(){return SOURCE},vars:function(t){return unguard(varsIn(t))},unguard:unguard,moved:moved,
   aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,kMark:kMark,
-  say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
+  say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!SS.ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
   find:find,ranFrom:ranFrom,pathFind:pathFind,pathDirs:pathDirs,execOk:execOk,runnable:runnable,isProg:isProg,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,modeBits:modeBits,modeText:modeText,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
   root:ROOT,fileDate:FD,systemDate:SD,
   ctime:ctime,dateLine:dateLine,short:short,now:now,p2:p2,days:DAYS,months:MONS,zoneNum:zoneNum,mailSent:mailSent,tz:tz,row:row,manPage:manPage,fill:PROFILE.fill,
   clear:function(){queue(function(){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent=''})},
-  atPrompt:function(){return !!bufNode&&MODE==='shell'&&!READ&&!KEYS&&term.classList.contains('idle')}, /* the shell is waiting at its prompt, with nothing running */
+  atPrompt:function(){return !!SS.bufNode&&SS.MODE==='shell'&&!SS.READ&&!SS.KEYS&&term.classList.contains('idle')}, /* the shell is waiting at its prompt, with nothing running */
   takePrompt:function(fn,keep){ /* the terminal taken from the shell's waiting prompt (false if it is not waiting): what was typed there goes (keep: stays on its line),
                                    and fn runs in a step of its own. The shell prompts again only when told to (promptBack) */
     if(!PH.atPrompt())return false;
     if(!keep)setBuf('');
-    leavePrompt();MODE=null;
+    leavePrompt();SS.MODE=null;
     if(fn)queue(fn);
     return true;
   },
@@ -2276,7 +2280,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     dropRoot();endJobs();KEPT.length=0; /* the ( ) or pipe stage it came from does not put the old variables back */
     LOGOUT=true;PH.aliases=PROFILE.aliases.slice(); /* session aliases die with the shell, and so do its variables and history */
     Object.keys(ENV).forEach(function(k){delete ENV[k]});Object.assign(ENV,ENV0);
-    Object.keys(CSHV).forEach(function(k){delete CSHV[k]});hist=[];hi=0;TH.l=[];TH.i=0;
+    Object.keys(CSHV).forEach(function(k){delete CSHV[k]});SS.hist=[];SS.hi=0;TH.l=[];TH.i=0;
     if(!TELE.on)PH.clear(); /* paper stays where it is */
     pause(500);banner();loginPrompt();
   },
@@ -2285,7 +2289,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     dropRoot();endJobs();KEPT.length=0;if(BSH[0]&&BSH[0].was)ARGS=BSH[0].was.args;BSH.length=0;grammar(shTop());
     LOGOUT=NEXTP>0;PH.aliases=PROFILE.aliases.slice();
     Object.keys(ENV).forEach(function(k){delete ENV[k]});Object.assign(ENV,ENV0);
-    Object.keys(CSHV).forEach(function(k){delete CSHV[k]});hist=[];hi=0;TH.l=[];TH.i=0;
+    Object.keys(CSHV).forEach(function(k){delete CSHV[k]});SS.hist=[];SS.hi=0;TH.l=[];TH.i=0;
     queue(function(){if(name)login(name);else prompt(PROFILE.loginPrompt,'login')});
   }
 });
@@ -2320,9 +2324,9 @@ PH.wreck={on:!!PROFILE.destroy,boot:null,disk:null,lost:null,ctrl:null,mounts:[]
   waitKey:function(ms){ /* a key within ms milliseconds (its name: 'Escape', 'a', 'C-p'), or null when none came. Call it from inside a queued step */
     return new Promise(function(res){
       var h=hold(),done=false,t=setTimeout(function(){end(null)},ms);
-      function end(k){if(done)return;done=true;clearTimeout(t);if(KEYS===got)KEYS=null;letGo(h);res(k)}
+      function end(k){if(done)return;done=true;clearTimeout(t);if(SS.KEYS===got)SS.KEYS=null;letGo(h);res(k)}
       function got(k){end(k)}
-      KEYS=got;
+      SS.KEYS=got;
     });
   },
   bootLines:function(pick){bootLines(pick)}, /* the boot section's lines: pick(text) false leaves one out, null stops there */
@@ -4477,7 +4481,7 @@ function runSub(text,lines){ /* in a step: ( list ), with its own directory, var
                                 lines: a { list; } in a pipe, which is its own process too, read as the lines it was typed on */
   if(SUB>=32){noFork();return}
   var tree=lines||/\n/.test(text)&&!CSH?linesTree(text):treeOf([text]);if(!tree)return;
-  var back=keep(),was=SUBSH,loop=LOOP,shell=SHID,see=JOBSEE,ld=LOOPD,lu=LOOPUP,g=GEN,job=ASIDE&&ASIDE.job;
+  var back=keep(),was=SUBSH,loop=LOOP,shell=SHID,see=JOBSEE,ld=LOOPD,lu=LOOPUP,g=GEN,job=SS.ASIDE&&SS.ASIDE.job;
   LOOPUP=CSH||PROFILE.bash&&!DASH?0:LOOPUP+LOOPD; /* bash's ( ) is no longer in a loop (execute_in_subshell: loop_level = 0); csh's break there moves only its own input */
   SUB++;SUBSH=SUB;SHID=++SHIDS;JOBSEE=null;LOOPD=0;LOOP=null; /* its own process: what it starts with & are not this shell's jobs. Its $? is the shell's, as a fork's is */
   trapsSub(); /* bash and dash: the traps that catch do not in it; ignored ones stay */
@@ -4500,7 +4504,7 @@ function laterText(words){ /* a file whose text comes with a program that loads 
   if(need.length)queue(function(){return load(need).then(function(ok){if(ok)nodes.forEach(function(n){delete n.later})})}); /* loaded: their text is there now */
 }
 function runPipeline(stages){
-  var pipe=null,codes=[],fg=!SUB&&!SCRIPTS&&!ASIDE;
+  var pipe=null,codes=[],fg=!SUB&&!SCRIPTS&&!SS.ASIDE;
   if(fg)FGN=stages.map(function(){return true}); /* each stage that ends of itself is no longer there for a ^C to kill */
   var ctx={stages:stages,codes:codes,fgn:fg?FGN:null,held:[],streamed:[]}; /* held: stages whose process runs on with the next (pipeHold); streamed: stages a pipe reader has run as the data came */
   stages.forEach(function(st){laterText([st.in].concat(st.words||[]))});
@@ -4755,7 +4759,7 @@ function control(){return PROFILE.bash||CSH} /* job control: jobs, fg, bg, %n, a
 function quietJobs(){return PROFILE.bash&&!CSH&&!DASH&&!!PH.monitorOff&&PH.monitorOff()} /* bash with set +m: no notices of how its jobs ended */
 function newJob(cmds,ids,o){ /* a job's entry in the table */
   var job={num:TABLE.reduce(function(m,j){return j.owner===SHID&&!j.kept?Math.max(m,j.num):m},0)+1,owner:SHID,
-    pids:ids,cmds:cmds,state:'Running',code:0,sig:0,wd:ST.cwd,start:now(),wakers:[],resume:[],noted:true,born:RUNS,parent:ASIDE&&ASIDE.job||null,
+    pids:ids,cmds:cmds,state:'Running',code:0,sig:0,wd:ST.cwd,start:now(),wakers:[],resume:[],noted:true,born:RUNS,parent:SS.ASIDE&&SS.ASIDE.job||null,
     control:!!control()&&!SCRIPTS&&!SHID,ps:o&&o.ps||cmds.map(function(c){return /^\(/.test(c)?shellName():c}),pend:[]}; /* ps: a ( list ) is a forked shell */
   job.text=job.cmds.join(' | ');
   job.done=new Promise(function(r){job.fin=r});
@@ -4806,7 +4810,7 @@ function startJob(text,o){ /* in a step of the shell: text &. o.run: what it run
    pipeline started. bash goes on with the rest of the line (status 148) but leaves any loop; csh's pjwait drops the rest of the line */
 function fgProc(item,run){ /* in a step: item {stages} or {text}, run() runs it */
   var lone=item.stages&&item.stages.length===1&&MARKP.test(item.stages[0].words[0]||''); /* a loop only redirected runs in the shell: its own pipelines are the ones ^Z stops */
-  if(!control()||ASIDE||SUB||SCRIPTS||lone||inner&&inner.proc){run();return}
+  if(!control()||SS.ASIDE||SUB||SCRIPTS||lone||inner&&inner.proc){run();return}
   var pr={job:null,wakers:[],item:item,over:false};
   queue(function(){
     FGP=pr;inner.proc=pr;pr.sc=inner;pr.snap=procGet();pr.kept=KEPT.length;
@@ -4838,8 +4842,8 @@ function procJob(pr){ /* the foreground pipeline pr as a job, now */
 }
 function tstp(sig){ /* ^Z: the foreground job stops, and the shell takes the terminal back. sig: a program stopped itself with that signal (stopSelf): no ^Z echoed */
   if(!control())return false;
-  if(!sig&&bufNode&&!READ&&!KEYS)return true; /* at the prompt: nothing */
-  var job=FGJOB,pr=FGP,h=TTYH;
+  if(!sig&&SS.bufNode&&!SS.READ&&!SS.KEYS)return true; /* at the prompt: nothing */
+  var job=FGJOB,pr=FGP,h=SS.TTYH;
   if(!job&&(!pr||pr.over||pr.job))return true;
   if(!job&&NOSTOP.test(procOf(pr).word)){if(PROFILE.bash)zEcho();return true} /* the shell sets it aside; the tty still echoes it */
   if(!job)job=procJob(pr);
@@ -4866,7 +4870,7 @@ function ended(job){ /* it has run to its end, or a signal ended it */
   job.over=true;
   if(!job.dead){job.state='Done';job.code=job.ctx.STATUS}
   if(job.tty){job.tty.kill();job.tty=null} /* a screen put aside by ^Z goes with it */
-  if(owns(job,TTYH)){var h=TTYH;letGo(h);h.kill()} /* and so does the one it has now: the shell has the terminal back */
+  if(owns(job,SS.TTYH)){var h=SS.TTYH;letGo(h);h.kill()} /* and so does the one it has now: the shell has the terminal back */
   if(job.release)job.release();
   job.wakers.slice().forEach(function(w){w()});
   resumeJob(job,false);
@@ -4897,7 +4901,7 @@ function killJob(job,n){job.dead=true;job.sig=n;job.state='Killed';job.code=128+
 function stopWait(job){return new Promise(function(r){job.resume.push(r)})}
 function stopSelf(sig){ /* a program that stops itself (kill(getpid(), SIGSTOP), raise(SIGTSTP) left to the default): in the foreground as at a ^Z, but with its own signal
                           and no ^Z echoed; in a background job, that job stops (unverified (source): csh's pjwait and IRIX's signal.h; qemu-irix has no job control) */
-  if(ASIDE&&ASIDE.job){stopJob(ASIDE.job,sig);return true}
+  if(SS.ASIDE&&SS.ASIDE.job){stopJob(SS.ASIDE.job,sig);return true}
   queue(function(){tstp(sig)}); /* after what it has written so far */
   return true;
 }
@@ -4913,7 +4917,7 @@ function ttyStop(job){ /* it wants the terminal: it stops until fg (true), or en
 }
 var TTYWHY='input';
 function ttyWant(why){ /* a read or the full screen: in a background job, false for none and true for /dev/null, or it throws TTY to stop */
-  var j=ASIDE&&ASIDE.job;
+  var j=SS.ASIDE&&SS.ASIDE.job;
   if(!j||j.fg)return false;
   if(j.control||why!=='input'){TTYWHY=why;throw TTY}
   return true;
@@ -5059,7 +5063,7 @@ function fgJob(job){ /* in a step: the job has the terminal until it ends or ^Z 
     if(job.over)return;
     FGJOB=job;job.fg=true;job.noted=true;
     if(PROFILE.bash)current(job,'fg');
-    if(job.tty){var h=job.tty;job.tty=null;TTYH=h;h.show()} /* the screen or the read it was at, back as it was */
+    if(job.tty){var h=job.tty;job.tty=null;SS.TTYH=h;h.show()} /* the screen or the read it was at, back as it was */
     resumeJob(job,true);
     return new Promise(function(r){job.release=r;job.done.then(r)});
   });
@@ -5281,22 +5285,22 @@ function shellPid(){var r=loginShell();return r?r.pid:23} /* $$: the login shell
 function shellSignal(n,group){ /* kill $$, or kill 0 (its process group: with no job control, the jobs too). What the shell does not set aside ends it */
   if(group&&!control())liveJobs().forEach(function(j){if(j.owner===0)signal(j,n)});
   var x=(SIG[n]||{}).name,kept=control()?/^(TERM|QUIT|INT|TSTP|TTIN|TTOU)$/:/^(TERM|QUIT|INT|SEGV|ALRM)$/; /* interactive: bash and csh set TERM and QUIT aside and catch INT; V7 sh sets TERM and QUIT aside and catches INT, SEGV and ALRM (fault.c: SEGV grows its memory, ALRM ends it only while it waits at the prompt) */
-  if(x==='ALRM'&&!control()&&!PROFILE.bash&&!CSH&&ASIDE&&ASIDE.job&&!SCRIPTS)Promise.resolve().then(function(){ /* V7's fault(): ALRM calls done() while the shell waits at its prompt (flags&waiting). Only a job can send it then; the logout runs in the shell's own queue, after the job's step */
-    if(bufNode&&MODE==='shell'&&!LOGOUT){leavePrompt();PH.logout();queue(function(){LOGOUT=false},true)}
+  if(x==='ALRM'&&!control()&&!PROFILE.bash&&!CSH&&SS.ASIDE&&SS.ASIDE.job&&!SCRIPTS)Promise.resolve().then(function(){ /* V7's fault(): ALRM calls done() while the shell waits at its prompt (flags&waiting). Only a job can send it then; the logout runs in the shell's own queue, after the job's step */
+    if(SS.bufNode&&SS.MODE==='shell'&&!LOGOUT){leavePrompt();PH.logout();queue(function(){LOGOUT=false},true)}
   });
-  if(PROFILE.bash&&!CSH&&!SUB&&!ASIDE&&!TRAPS.sub&&TRAPS[n]!==undefined&&n!==SIG.KILL&&n!==SIG.STOP){ /* bash and dash: a trap set for it runs, once kill is done (bash -c 'trap "echo hi" INT; kill -INT $$; echo after': hi, after); '' sets it aside */
+  if(PROFILE.bash&&!CSH&&!SUB&&!SS.ASIDE&&!TRAPS.sub&&TRAPS[n]!==undefined&&n!==SIG.KILL&&n!==SIG.STOP){ /* bash and dash: a trap set for it runs, once kill is done (bash -c 'trap "echo hi" INT; kill -INT $$; echo after': hi, after); '' sets it aside */
     if(!TRAPS[n])return;
     if(TRAPRUN>=TRAPMAX){deepSay();return} /* a trap that signals its own shell again and again: real bash nests each one deeper until it crashes (trixie: 1000 deep is fine, 5000 is SIGSEGV) */
     queue(function(){return sleep(0)}); /* a step of its own, after a pause, so that ^C can reach a trap that keeps signalling its own shell */
     queue(function(){if(TRAPS[n])trapRun(TRAPS[n],'exit')}); /* the trap as it is when it runs (bash's run_pending_traps); an exit in it ends the shell with its status (real trixie: bash -c 'trap "exit 4" USR1; kill -USR1 $$' is 4) */
     return;
   }
-  if(SCRIPTS&&!group&&!SUB&&!ASIDE&&sigDo(n)==='end'){ /* kill $$ in a script: its own shell is that process, which sets nothing aside and dies; the shell that ran it says how (pjwait), status 0200+n */
+  if(SCRIPTS&&!group&&!SUB&&!SS.ASIDE&&sigDo(n)==='end'){ /* kill $$ in a script: its own shell is that process, which sets nothing aside and dies; the shell that ran it says how (pjwait), status 0200+n */
     var says=(SIG[n]||{}).says;
     if(says&&n!==SIG.INT&&n!==SIG.PIPE)typeLine(says+(cored(n)?' (core dumped)':''));
     STATUS=128+n;SIGLIVE=true;LOOP='exit';return;
   }
-  if(kept.test(x||'')||sigDo(n)!=='end'||SCRIPTS||ASIDE||group&&(SUB||SHID))return; /* a script's own shell is another process. $$ in ( ), a pipe or a `command` is still the shell's; their kill 0 is their own group */
+  if(kept.test(x||'')||sigDo(n)!=='end'||SCRIPTS||SS.ASIDE||group&&(SUB||SHID))return; /* a script's own shell is another process. $$ in ( ), a pipe or a `command` is still the shell's; their kill 0 is their own group */
   PH.logout();
 }
 function stoppedWarn(){ /* exit and logout with stopped jobs: once, unless the line before said it (or was jobs) */
@@ -6143,7 +6147,7 @@ function runScript(lines,args,dot,cstr){ /* a script: a tree of statements, insi
     SCRIPTS--;if(keepGO)GO=keepGO;if(dot&&dot.src)SRCD--;if(dot)DOTD--;else if(keepFn){FNDEPTH=keepFn[0];FNFR=keepFn[1];DOTD=keepFn[2]}SUB=keepSub;SHID=keepShell;JOBSEE=keepSee;if(!dot)SCREND=SCRLN;SCRLN=keepAt;LOOP=out?'exit':dot&&(LOOP==='break'||LOOP==='continue')?LOOP:null; /* a break or continue in a . file goes on to the caller's loop */if(!dot){LOOPSUB=keepLS;LOOPD=keepLD;LOOPUP=keepLU;LOOPN=0}
     if(!PROFILE.dos&&!(dot&&!args))ARGS=keep;
     if(dot&&bashy()&&!TRAPRUN&&!TRAPS.sub&&TRAPS.RETURN&&!LOOP)trapRun(TRAPS.RETURN,undefined,true); /* bash's RETURN trap, as a . file ends */
-    if(out&&!SCRIPTS&&!SUB&&!(ASIDE&&ASIDE.job)&&has(CMDS,'exit'))queue(function(){var st=String(STATUS);LOOP=null;CMDS.exit([st],'exit '+st,['exit',st]);if(!LOOP)LOOP='exit'}); /* the rest of the line does not run */
+    if(out&&!SCRIPTS&&!SUB&&!(SS.ASIDE&&SS.ASIDE.job)&&has(CMDS,'exit'))queue(function(){var st=String(STATUS);LOOP=null;CMDS.exit([st],'exit '+st,['exit',st]);if(!LOOP)LOOP='exit'}); /* the rest of the line does not run */
   },true);
 }
 var KEPT=[]; /* child shells not yet undone: a ^C can end their program before it calls back() */
@@ -6207,7 +6211,7 @@ function feedTyped(L){ /* sh -i (dash) and bash -i with their standard input not
                          bash prints the line it read after its prompt (readline's echo) and says exit (real trixie: sh -i <<E / echo in / E: "$ in" "$ ") */
   var cur=[],q='',bash=!DASH;
   function say(t,open){queue(function(){var st=STATUS;typeLine(t,'err',null,{open:open});queue(function(){STATUS=st})})} /* the shell's own text: not a command's failure */
-  function ps(){return cur.length?(has(ENV,'PS2')?ENV.PS2:'> '):has(ENV,'PS1')&&!bash?ENV.PS1:bash&&promptFn?promptFn():isRoot()?'# ':'$ '}
+  function ps(){return cur.length?(has(ENV,'PS2')?ENV.PS2:'> '):has(ENV,'PS1')&&!bash?ENV.PS1:bash&&SS.promptFn?SS.promptFn():isRoot()?'# ':'$ '}
   function step(){
     if(LOOP==='exit')return;LOOP=null;
     if(!L.length){if(bash)say(ps()+'exit');else{say(ps(),true);say('')}return}
@@ -6337,7 +6341,7 @@ function limit(ms,cmd,then){ /* cmd as a child process with its own copy of the 
   queue(function(){return new Promise(function(res){
     var t=setTimeout(function(){
       late=true;J.dead=true;J.state='Killed';
-      if(TTYH&&TTYH.owner&&TTYH.owner.job===J&&TTYH.kill)TTYH.kill();
+      if(SS.TTYH&&SS.TTYH.owner&&SS.TTYH.owner.job===J&&SS.TTYH.kill)SS.TTYH.kill();
       sc.proc.wakers.slice().forEach(function(w){w()}); /* its sleeps end */
       res();
     },ms);
@@ -6572,7 +6576,7 @@ var NEXTP=0; /* the prompts queued to follow the command lines running now */
 function nextPrompt(pre){
   NEXTP++;
   queue(function(){NEXTP--;while(KEPT.length)KEPT[KEPT.length-1]();if(pre)pre();if(LOGOUT){LOGOUT=false;SHNL=0;return}
-    if(SHNL){var k=OPEN&&OPEN===out.lastElementChild?0:1,n=SHNL;SHNL=0;for(;k<n;k++)typeLine('');queue(function(){return ttFree(shellPrompt)},true);return} /* the newline that ends the line of the ^C (after a read's ^C the line is ended already), then one for each other child */
+    if(SHNL){var k=SS.OPEN&&SS.OPEN===out.lastElementChild?0:1,n=SHNL;SHNL=0;for(;k<n;k++)typeLine('');queue(function(){return ttFree(shellPrompt)},true);return} /* the newline that ends the line of the ^C (after a read's ^C the line is ended already), then one for each other child */
     return ttFree(shellPrompt)},true);
 }
 function shellPrompt(p,mode,kept){ /* the shell's prompt, after what has become of its jobs. kept: the files have just been tried */
@@ -6911,7 +6915,7 @@ function run(raw){
     nextPrompt();
     return;
   }
-  segs.forEach(function(x){laterText(x.trim().split(/\s+/));queue(function(){if(!LOGOUT&&LOOP!=='abort'&&LOOP!=='exit'){var end=ksOpen();fgProc({text:x},function(){var fg=!SUB&&!SCRIPTS&&!ASIDE;if(fg)FGN=[true];trapHook('DEBUG');if(xtOn())xtrace(x.trim().split(/\s+/),0,ERRSINK);runOne(x);queue(function(){PIPEST=[STATUS];if(fg)FGN=[false]})});if(errable(x)&&TRAPS.ERR)queue(function(){trapHook('ERR')});end()}})});
+  segs.forEach(function(x){laterText(x.trim().split(/\s+/));queue(function(){if(!LOGOUT&&LOOP!=='abort'&&LOOP!=='exit'){var end=ksOpen();fgProc({text:x},function(){var fg=!SUB&&!SCRIPTS&&!SS.ASIDE;if(fg)FGN=[true];trapHook('DEBUG');if(xtOn())xtrace(x.trim().split(/\s+/),0,ERRSINK);runOne(x);queue(function(){PIPEST=[STATUS];if(fg)FGN=[false]})});if(errable(x)&&TRAPS.ERR)queue(function(){trapHook('ERR')});end()}})});
   nextPrompt();
 }
 
@@ -6954,31 +6958,31 @@ function login(name){
 }
 
 /* ---------- input ---------- */
-function shownBuf(){return MODE==='password'||MODE==='wait'||HIDE?'':TELE.on?ttEcho(buf,ttCol(bufNode)):UP(buf)} /* the line being typed, as the screen shows it */
+function shownBuf(){return SS.MODE==='password'||SS.MODE==='wait'||HIDE?'':TELE.on?ttEcho(buf,ttCol(SS.bufNode)):UP(buf)} /* the line being typed, as the screen shows it */
 function ttCol(n){ /* the teletype's column where node n starts: what is printed before it on its line */
   var s='';for(n=n&&n.previousSibling;n;n=n.previousSibling)s=n.textContent+s;
   return s.length-s.lastIndexOf('\n')-1;
 }
 function renderBuf(){ /* the cursor sits where the caret is: arrows back along the line move it, and typing goes in there */
-  if(!bufNode)return;
+  if(!SS.bufNode)return;
   var t=shownBuf(),at=t.length;
   if(!TELE.on&&t.length===buf.length&&kb.value===buf)at=Math.min(kb.selectionDirection==='backward'?kb.selectionStart:kb.selectionEnd,t.length);
-  bufNode.data=t.slice(0,at);bufTail.data=t.slice(at)+OVR.slice(t.length);cursor.classList.toggle('mid',!!bufTail.data);scrollBottom();
+  SS.bufNode.data=t.slice(0,at);bufTail.data=t.slice(at)+OVR.slice(t.length);cursor.classList.toggle('mid',!!bufTail.data);scrollBottom();
 }
 function zEcho(){ /* ^Z at a read the shell does: the tty echoes it where the typing is and throws away what was typed (n_tty's isig flushes the line); the read goes on */
-  if(!bufNode||!bufNode.parentNode){atCursor('^Z');return}
-  bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()+'^Z'),bufNode);setBuf('');
+  if(!SS.bufNode||!SS.bufNode.parentNode){atCursor('^Z');return}
+  SS.bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()+'^Z'),SS.bufNode);setBuf('');
 }
 function setBuf(v){
-  buf=v.replace(/[\r\n]/g,'').slice(0,!PROFILE.bash?255:MODE==='shell'&&!DASH?Infinity:4095); /* a line the tty holds: 255 characters on the old systems; Linux's
+  buf=v.replace(/[\r\n]/g,'').slice(0,!PROFILE.bash?255:SS.MODE==='shell'&&!DASH?Infinity:4095); /* a line the tty holds: 255 characters on the old systems; Linux's
     N_TTY keeps 4095, and bash's prompt (readline, not the tty's line) takes any length */
   if(kb.value!==buf)kb.value=buf;
   if(TELE.on&&kb.selectionStart!==buf.length)kb.setSelectionRange(buf.length,buf.length); /* paper has no going back along the line: the caret stays at its end */
   renderBuf();
-  if(READ&&bufNode&&MODE==='read'&&RO.watch)RO.watch(buf); /* a program that times the keys as they come (the modem's +++) */
+  if(SS.READ&&SS.bufNode&&SS.MODE==='read'&&RO.watch)RO.watch(buf); /* a program that times the keys as they come (the modem's +++) */
 }
-function leavePrompt(){if(bufNode){bufNode.data+=bufTail.data;bufTail.data='';cursor.classList.remove('mid')}bufNode=null;OVR='';setBuf('');term.classList.remove('idle')}
-function finishRead(v){var r=READ;READ=null;leavePrompt();r(v)}
+function leavePrompt(){if(SS.bufNode){SS.bufNode.data+=bufTail.data;bufTail.data='';cursor.classList.remove('mid')}SS.bufNode=null;OVR='';setBuf('');term.classList.remove('idle')}
+function finishRead(v){var r=SS.READ;SS.READ=null;leavePrompt();r(v)}
 function resumeHeld(){if(held){var h=held;held=null;h()}}
 function submit(){
   try{enter()}
@@ -6986,23 +6990,23 @@ function submit(){
 }
 function enter(){
   if(TELE.on){if(TELE.echo){ttReturn();TELE.free=Date.now()+TT_NL}}else click(1,700); /* the echo of RETURN: CR LF, and the carriage's time (none with -echo) */
-  if(!bufNode)return; /* no prompt up yet: output is still typing */
-  var line=TELE.on&&!TELE.echo&&(MODE==='shell'||MODE==='read')?bufNode.parentNode:null; /* -echo: no CR LF either, so what comes next goes on after the prompt */
+  if(!SS.bufNode)return; /* no prompt up yet: output is still typing */
+  var line=TELE.on&&!TELE.echo&&(SS.MODE==='shell'||SS.MODE==='read')?SS.bufNode.parentNode:null; /* -echo: no CR LF either, so what comes next goes on after the prompt */
   var cmd=ttLine(buf),typed=buf;leavePrompt(); /* the teletype's line as V7's canon() hands it over */
-  if(line&&line===out.lastElementChild)OPEN=JOIN=line;
-  if(TELE.on&&MODE==='login')ttGetty(); /* getty's modes again: a name in capitals (all an ASR-33 has) sets LCASE */
-  if(MODE==='read'){var r=READ;READ=null;r(cmd);return}
-  if(MODE==='wait'){prompt(PROFILE.loginPrompt,'login');return} /* an idle line, which a RETURN wakes: the login prompt now, and what was typed before it is gone */
-  if(MODE==='login'){login(cmd);return}
-  if(MODE==='password'&&PENDROOT&&(PROFILE.caseless?cmd.toLowerCase()===PENDROOT.word.toLowerCase():cmd===PENDROOT.word)){ /* case counts where the machine's does */
+  if(line&&line===out.lastElementChild)SS.OPEN=JOIN=line;
+  if(TELE.on&&SS.MODE==='login')ttGetty(); /* getty's modes again: a name in capitals (all an ASR-33 has) sets LCASE */
+  if(SS.MODE==='read'){var r=SS.READ;SS.READ=null;r(cmd);return}
+  if(SS.MODE==='wait'){prompt(PROFILE.loginPrompt,'login');return} /* an idle line, which a RETURN wakes: the login prompt now, and what was typed before it is gone */
+  if(SS.MODE==='login'){login(cmd);return}
+  if(SS.MODE==='password'&&PENDROOT&&(PROFILE.caseless?cmd.toLowerCase()===PENDROOT.word.toLowerCase():cmd===PENDROOT.word)){ /* case counts where the machine's does */
     var who=PENDROOT.name;
     PENDROOT=null;setRoot(false);ST.user=who;ST.login=now();welcome();prompt();
     return;
   }
-  if(MODE==='password'){PENDROOT=null;pause(1400);typeLine(PROFILE.loginFailed);if(PH.onLoginFail)PH.onLoginFail(TRIED);loginPrompt();return} /* PH.onLoginFail(name): told the account a wrong password was typed for */
+  if(SS.MODE==='password'){PENDROOT=null;pause(1400);typeLine(PROFILE.loginFailed);if(PH.onLoginFail)PH.onLoginFail(TRIED);loginPrompt();return} /* PH.onLoginFail(name): told the account a wrong password was typed for */
   if(B43&&CSH&&cmd.charAt(0)==='^'){ /* 4.3BSD csh (sh.hist.c, sh.lex.c): ^old^new^ at the start of a line is !:s^old^new^, the last event with old's first
                                        place changed to new; what follows the closing ^ is added. old not there: Modifier failed */
-    var hm=/^\^([^^]*)(?:\^([^^]*)(?:\^(.*))?)?$/.exec(cmd),last0=hist[hist.length-1];
+    var hm=/^\^([^^]*)(?:\^([^^]*)(?:\^(.*))?)?$/.exec(cmd),last0=SS.hist[SS.hist.length-1];
     if(!hm||last0===undefined||!hm[1]||last0.indexOf(hm[1])<0){typeLine(hm&&!hm[1]?'No prev lhs.':'Modifier failed.','err');prompt();return}
     cmd=last0.replace(hm[1],function(){return hm[2]||''})+(hm[3]||'');
     typeLine(cmd);
@@ -7013,22 +7017,22 @@ function enter(){
       to a colon, blank, backslash or }, quotes and all; ! before a blank ( = or ~ is itself; the first event not found is the error */
       if(PROFILE.bash&&((s.slice(0,at).match(/'/g)||[]).length%2||s.slice(at-2,at)==='${'))return m; /* bash leaves '...' alone, and ${!x[@]} */
       if(s.charAt(at-1)==='\\')return m; /* \! is no history: csh's alias x 'cmd \!$' */
-      var last=hist[hist.length-1];
-      var v=x==='!'?last:x==='$'?(last===undefined?undefined:last.trim().split(/\s+/).pop()):/^-/.test(x)?hist[hist.length+(+x)]:/^\d/.test(x)?hist[+x-1]:hist.slice().reverse().filter(function(h){return h.indexOf(x)===0})[0];
+      var last=SS.hist[SS.hist.length-1];
+      var v=x==='!'?last:x==='$'?(last===undefined?undefined:last.trim().split(/\s+/).pop()):/^-/.test(x)?SS.hist[SS.hist.length+(+x)]:/^\d/.test(x)?SS.hist[+x-1]:SS.hist.slice().reverse().filter(function(h){return h.indexOf(x)===0})[0];
       if(v===undefined){if(B43&&bad)return '';bad=PROFILE.bash?bashMe()+m+': event not found':x+': Event not found.';return ''}
       return v;
     });
     if(bad){typeLine(bad,'err');prompt();return}
     if(cmd!==had)typeLine(cmd);
   }
-  if(cmd.trim()){hist.push(cmd);if(hist.length>HMAX)hist.shift();if(TELE.on){TH.l.push(typed);if(TH.l.length>HMAX)TH.l.shift()}} /* the teletype's arrows give back the line as it was typed on it */
-  hi=hist.length;TH.i=TH.l.length;
+  if(cmd.trim()){SS.hist.push(cmd);if(SS.hist.length>HMAX)SS.hist.shift();if(TELE.on){TH.l.push(typed);if(TH.l.length>HMAX)TH.l.shift()}} /* the teletype's arrows give back the line as it was typed on it */
+  SS.hi=SS.hist.length;TH.i=TH.l.length;
   SHLINE++;run(cmd);
 }
 /* TOPS-20's EXEC: the machine's PH.recognize(key,line) answers Escape, Tab and ? at the prompt with the new line,
    or with {echo,list,line}: what stays on this line, the lines printed under it, and the line asked again */
 function recognize(k){
-  if(!PH.recognize||!bufNode||MODE!=='shell')return false;
+  if(!PH.recognize||!SS.bufNode||SS.MODE!=='shell')return false;
   var r=PH.recognize(k,buf);
   if(r==null)return false;
   if(typeof r==='string'){setBuf(r);return true}
@@ -7038,7 +7042,7 @@ function recognize(k){
 /* bash: tab completes a command name first, a file name after; a second tab lists the choices */
 var TABBED=null;
 function complete(){
-  if(!bufNode||MODE!=='shell')return;
+  if(!SS.bufNode||SS.MODE!=='shell')return;
   var m=buf.match(/^(.*?)([^\s;|&<>]*)$/),pre=m[1],w=m[2],q=/^['"]/.test(w)?w.charAt(0):'';
   pre+=q;w=w.slice(q.length);
   var dir='',base=w,L=[],k=w.lastIndexOf('/'),d;
@@ -7069,9 +7073,9 @@ function relist(lines,line){ /* print lines under the prompt, then ask again wit
 }
 function histNav(d){
   if(TELE.on){if(TH.l.length){TH.i=Math.max(0,Math.min(TH.l.length,TH.i+d));setBuf(TH.l[TH.i]||'')}return}
-  if(!hist.length)return;
-  hi=Math.max(0,Math.min(hist.length,hi+d));
-  setBuf(hist[hi]||'');
+  if(!SS.hist.length)return;
+  SS.hi=Math.max(0,Math.min(SS.hist.length,SS.hi+d));
+  setBuf(SS.hist[SS.hi]||'');
 }
 /* a full-screen program gets a phone keyboard's typing a key at a time. The keyboard composes each word in the input:
    it stays there until the word is done (emptied sooner, the keyboard types it all again), and the program gets what changed */
@@ -7081,13 +7085,13 @@ function feedKb(done){
   if(done&&v===keyed&&!fed)v=''; /* a keyboard that inserts a key it has sent as a keydown */
   keyed=null;
   while(i<fed.length&&fed.charAt(i)===v.charAt(i))i++;
-  for(j=fed.length;KEYS&&j>i;j--)KEYS('Backspace'); /* letters taken back, or a suggestion taken */
-  for(;KEYS&&i<v.length;i++){var c=TELE.on?ttKey(v.charAt(i)):v.charAt(i);if(c)KEYS(c)} /* the teletype's keys, as its keyboard has them */
+  for(j=fed.length;SS.KEYS&&j>i;j--)SS.KEYS('Backspace'); /* letters taken back, or a suggestion taken */
+  for(;SS.KEYS&&i<v.length;i++){var c=TELE.on?ttKey(v.charAt(i)):v.charAt(i);if(c)SS.KEYS(c)} /* the teletype's keys, as its keyboard has them */
   fed=v;
-  if(done||!KEYS){kb.value='';fed=''}
+  if(done||!SS.KEYS){kb.value='';fed=''}
 }
 function kbInput(composing){
-  if(KEYS){feedKb(!composing);return}
+  if(SS.KEYS){feedKb(!composing);return}
   fed='';
   var v=kb.value,grew=v.length>buf.length;
   if(TELE.on){ /* the teletype: no small letters, no backspace (erase is #), and typing only ever goes on at the end of the line */
@@ -7099,18 +7103,18 @@ function kbInput(composing){
   setBuf(v);
 }
 kb.addEventListener('input',function(e){
-  if(SU){kb.value=KEYS?fed:buf;return} /* SET-UP is up: nothing reaches the machine */
+  if(SU){kb.value=SS.KEYS?fed:buf;return} /* SET-UP is up: nothing reaches the machine */
   SAFE_SPENT=SAFE_MS=0;kbInput(e.isComposing);
 });
 document.addEventListener('keydown',function(){SAFE_SPENT=SAFE_MS=0},true); /* and so has each key (vi's, ed's lines) */
 function strike(k){if(TELE.on)ttStrike(k);else click(k==='Backspace'?.556:.667)} /* the sound of a key typed at the prompt */
-kb.addEventListener('compositionend',function(){if(KEYS)feedKb(true);else if(TELE.on)kbInput(false)});
-['pointerup','keyup'].forEach(function(t){kb.addEventListener(t,function(){if(TELE.on&&!KEYS&&kb.selectionStart!==kb.value.length)kb.setSelectionRange(kb.value.length,kb.value.length);else if(!KEYS)renderBuf()})}); /* no caret back along the paper */
-kb.addEventListener('keydown',function(){if(!KEYS&&!TELE.on)setTimeout(renderBuf,0)}); /* the caret moved by an arrow, Home or End (held down, too) */
+kb.addEventListener('compositionend',function(){if(SS.KEYS)feedKb(true);else if(TELE.on)kbInput(false)});
+['pointerup','keyup'].forEach(function(t){kb.addEventListener(t,function(){if(TELE.on&&!SS.KEYS&&kb.selectionStart!==kb.value.length)kb.setSelectionRange(kb.value.length,kb.value.length);else if(!SS.KEYS)renderBuf()})}); /* no caret back along the paper */
+kb.addEventListener('keydown',function(){if(!SS.KEYS&&!TELE.on)setTimeout(renderBuf,0)}); /* the caret moved by an arrow, Home or End (held down, too) */
 function navKey(e){ /* Enter, the history arrows and scrollback paging, typed in either place */
   var k=e.key,d=k==='ArrowUp'||k==='PageUp'?-1:1;
   if(PROFILE.dos&&!PROFILE.dcl&&(k==='ArrowUp'||k==='ArrowDown'))return false; /* no history here, and no doskey yet */
-  if(PROFILE.dos&&!PROFILE.dcl&&k==='F3'&&bufNode&&hist.length){e.preventDefault();setBuf(hist[hist.length-1]);return true} /* the only history there is */
+  if(PROFILE.dos&&!PROFILE.dcl&&k==='F3'&&SS.bufNode&&SS.hist.length){e.preventDefault();setBuf(SS.hist[SS.hist.length-1]);return true} /* the only history there is */
   if(k==='Enter')submit();
   else if(k==='Tab'){if(!e.shiftKey)tabKey()} /* Tab stays in the terminal; Escape then Tab leaves it (the keydown handler) */
   else if(k==='Escape'&&escKey()){}
@@ -7122,10 +7126,10 @@ function navKey(e){ /* Enter, the history arrows and scrollback paging, typed in
   return true;
 }
 function tabKey(){ /* Tab at a prompt or a read: what the system's shell and terminal made of it */
-  if(!bufNode||MODE==='wait')return;
-  if(bashy()&&MODE==='shell'){complete();return} /* bash's readline completes */
+  if(!SS.bufNode||SS.MODE==='wait')return;
+  if(bashy()&&SS.MODE==='shell'){complete();return} /* bash's readline completes */
   if(recognize('Tab'))return; /* TOPS-20's EXEC recognizes */
-  var t=MODE==='read'&&READ&&RO.tab!=null?RO.tab:PH.tab!=null?PH.tab:'\t'; /* elsewhere the tty takes a tab into the line, and its echo goes on to the next tab stop; a program (RO.tab) or a machine (PH.tab) may take none */
+  var t=SS.MODE==='read'&&SS.READ&&RO.tab!=null?RO.tab:PH.tab!=null?PH.tab:'\t'; /* elsewhere the tty takes a tab into the line, and its echo goes on to the next tab stop; a program (RO.tab) or a machine (PH.tab) may take none */
   if(t)typeIn(t);
 }
 function typeIn(t){ /* t typed where the caret is */
@@ -7137,10 +7141,10 @@ function typeIn(t){ /* t typed where the caret is */
 }
 function escKey(){ /* Escape at a prompt or a read; true if something took it */
   if(recognize('Escape'))return true;
-  if(MODE==='read'&&READ&&bufNode&&RO.esc!=null){ /* a program that takes ESCAPE as a break character: the line ends, with it, and its echo */
-    var v=buf;bufNode.data=shownBuf()+RO.esc;bufTail.data='';finishRead(v+'\u001b');return true;
+  if(SS.MODE==='read'&&SS.READ&&SS.bufNode&&RO.esc!=null){ /* a program that takes ESCAPE as a break character: the line ends, with it, and its echo */
+    var v=buf;SS.bufNode.data=shownBuf()+RO.esc;bufTail.data='';finishRead(v+'\u001b');return true;
   }
-  if(B43&&CSH&&MODE==='shell'&&bufNode&&has(CSHV,'filec')){filec(false);return true}
+  if(B43&&CSH&&SS.MODE==='shell'&&SS.bufNode&&has(CSHV,'filec')){filec(false);return true}
   return false;
 }
 /* 4.3BSD's csh with filec set (tenex.c; csh(1), File Name Completion): ESCAPE completes the line's last word as a file name, or as a
@@ -7168,11 +7172,11 @@ function intEcho(open){ /* the tty's ^C for a running command (bash, dash), wher
                            open: the shell goes on, and what comes next goes on in that line */
   var ln=cursor.parentNode;if(!ln)return;
   var typing=GL.n>0&&ln===out.lastElementChild&&ln.opening;
-  if(!(OPEN&&OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
-  atCursor(PH.echoCtl&&!PH.echoCtl()?'':'^C');if(open&&ln===out.lastElementChild&&!typing)OPEN=JOIN=ln; /* -echoctl (Linux): the tty echoes the ^C character itself, which shows nothing, so the shell's newline after it leaves the line blank */
+  if(!(SS.OPEN&&SS.OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
+  atCursor(PH.echoCtl&&!PH.echoCtl()?'':'^C');if(open&&ln===out.lastElementChild&&!typing)SS.OPEN=JOIN=ln; /* -echoctl (Linux): the tty echoes the ^C character itself, which shows nothing, so the shell's newline after it leaves the line blank */
 }
 function intDrop(){ /* dash reading its line: the tty echoes ^C and throws away what was typed, and the read goes on in the same line */
-  if(bufNode&&bufNode.parentNode)bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()+(PH.echoCtl&&!PH.echoCtl()?'':'^C')),bufNode);
+  if(SS.bufNode&&SS.bufNode.parentNode)SS.bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()+(PH.echoCtl&&!PH.echoCtl()?'':'^C')),SS.bufNode);
   setBuf('');
 }
 function atCursor(s,rev){ /* text just before the cursor, where it is; rev: in reverse video, as a terminal driver's own echo (VMS's " Exit ") */
@@ -7183,7 +7187,7 @@ function atCursor(s,rev){ /* text just before the cursor, where it is; rev: in r
 function driverEcho(q){ /* a machine's echo of a control key {says, rev, nl, cr, blank}: nl, on a line of its own (after a CR LF); cr, over the
                            start of the line it is in (a CR first: what it covers goes, what is beyond it stays). The line then ends */
   var ln=cursor.parentNode;if(!ln)return;
-  if(bufNode){bufNode.data+=bufTail.data;bufTail.data=''}
+  if(SS.bufNode){SS.bufNode.data+=bufTail.data;bufTail.data=''}
   if(q.nl){var d=document.createElement('div');d.className='line';out.appendChild(d);d.appendChild(cursor);trim(out,240)}
   else if(q.cr){
     var t=ln.textContent,k=q.says.length;
@@ -7194,39 +7198,39 @@ function driverEcho(q){ /* a machine's echo of a control key {says, rev, nl, cr,
   if(q.blank){var b=document.createElement('div');b.className='line';out.appendChild(b);b.appendChild(cursor);trim(out,240)} /* blank: an empty line after it */
 }
 function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt */
-  if(bufNode&&!READ&&MODE==='wait'){leavePrompt();prompt(PROFILE.loginPrompt,'login');return} /* an idle line: ^C wakes it as RETURN does */
-  var it=intTrap(),busy=!(bufNode&&!READ),bsh=PROFILE.bash&&!CSH; /* busy: a command is running */
+  if(SS.bufNode&&!SS.READ&&SS.MODE==='wait'){leavePrompt();prompt(PROFILE.loginPrompt,'login');return} /* an idle line: ^C wakes it as RETURN does */
+  var it=intTrap(),busy=!(SS.bufNode&&!SS.READ),bsh=PROFILE.bash&&!CSH; /* busy: a command is running */
   if(V7SH()&&it===''&&busy){HOLD=false;resumeHeld();return} /* V7's sh after trap '' 2: SIG_IGN, which its children keep across exec. Nothing shows: the tty echoes no DEL, and no one prints a newline (V7 under simh) */
-  if(bsh&&it===''&&busy&&!(READ&&TRAP)){if(READ)atCursor('^C');else intEcho(true);HOLD=false;resumeHeld();return} /* bash and dash: the same, and the tty's ^C stays in the line the command's output goes on in */
-  if(bsh&&it===''&&!busy&&MODE==='shell'){if(DASH)intDrop();return} /* at the prompt: bash's readline gets no SIGINT and the line stays; dash's tty throws away what was typed, and the read goes on */
-  if(bsh&&it&&!busy&&MODE==='shell'&&DASH){intDrop();DPEND=it;return} /* dash catches it in its read, which goes on: the trap runs once a line has come */
+  if(bsh&&it===''&&busy&&!(SS.READ&&TRAP)){if(SS.READ)atCursor('^C');else intEcho(true);HOLD=false;resumeHeld();return} /* bash and dash: the same, and the tty's ^C stays in the line the command's output goes on in */
+  if(bsh&&it===''&&!busy&&SS.MODE==='shell'){if(DASH)intDrop();return} /* at the prompt: bash's readline gets no SIGINT and the line stays; dash's tty throws away what was typed, and the read goes on */
+  if(bsh&&it&&!busy&&SS.MODE==='shell'&&DASH){intDrop();DPEND=it;return} /* dash catches it in its read, which goes on: the trap runs once a line has come */
   var sk=null,skThen=null; /* a trap that lets the shell go on: the command the ^C ends alone, and what the shell does then */
-  if(busy&&!(READ&&TRAP)){
+  if(busy&&!(SS.READ&&TRAP)){
     var top=TRAPSTK.length?TRAPSTK[0][2]:it,inner0=KS[KS.length-1]||null;
     if(V7SH()&&it)sk=inner0; /* V7: the newlines, then the trap, then the next command */
-    else if(bsh&&it&&(SCRIPTS||DASH)){sk=inner0;skThen=function(){var ln=cursor.parentNode;if(ln&&ln===out.lastElementChild)OPEN=JOIN=ln;trapRun(it)}} /* dash, and a script's bash: the trap, in the line of the ^C, then the next command */
+    else if(bsh&&it&&(SCRIPTS||DASH)){sk=inner0;skThen=function(){var ln=cursor.parentNode;if(ln&&ln===out.lastElementChild)SS.OPEN=JOIN=ln;trapRun(it)}} /* dash, and a script's bash: the trap, in the line of the ^C, then the next command */
     else if(bsh&&(it||top&&SCRIPTS))sk=KS[0]||null; /* bash at the terminal: its loops end, but the commands after the one it was running go on; the trap does not run */
   }
-  var q=PH.onInterrupt&&!(bufNode&&!READ&&MODE!=='shell')?PH.onInterrupt(!!(READ&&TRAP)):null; /* a machine's own QUIT (Multics): what it shows instead of ^C; true when a program takes the ^C itself */
-  var take=false,sh=V7SH()&&!(bufNode&&!READ)&&!(READ&&TRAP); /* V7's sh with a command running, which gets the interrupt as its children do */
+  var q=PH.onInterrupt&&!(SS.bufNode&&!SS.READ&&SS.MODE!=='shell')?PH.onInterrupt(!!(SS.READ&&TRAP)):null; /* a machine's own QUIT (Multics): what it shows instead of ^C; true when a program takes the ^C itself */
+  var take=false,sh=V7SH()&&!(SS.bufNode&&!SS.READ)&&!(SS.READ&&TRAP); /* V7's sh with a command running, which gets the interrupt as its children do */
   if(sh){
-    if(V7.trap[2]==null)SHINT=true;else if(sk)skThen=function(){var j=OPEN&&OPEN===out.lastElementChild?0:1,m=SHNL;SHNL=0;for(;j<m;j++)typeLine('');trapRun(it)};
+    if(V7.trap[2]==null)SHINT=true;else if(sk)skThen=function(){var j=SS.OPEN&&SS.OPEN===out.lastElementChild?0:1,m=SHNL;SHNL=0;for(;j<m;j++)typeLine('');trapRun(it)};
     if(!(q&&typeof q==='object'&&q.take))SHNL=INWAIT?0:Math.max(0,(FGN[0]?1:0)+(FGN.length>1&&FGN[FGN.length-1]?1:0)-(q&&q.caught||0)); /* q.caught: how many of them catch it and exit of their own accord */
-    if(q==null&&!READ)q={fresh:true}; /* the echo at the start of the line after the command's */
+    if(q==null&&!SS.READ)q={fresh:true}; /* the echo at the start of the line after the command's */
   }
   INWAIT=false;
-  if(bsh&&busy&&!READ&&q==null){intEcho(!!skThen);q=''} /* bash and dash: the ^C on a line of its own, unless the shell goes on in it */
+  if(bsh&&busy&&!SS.READ&&q==null){intEcho(!!skThen);q=''} /* bash and dash: the ^C on a line of its own, unless the shell goes on in it */
   if(q&&typeof q==='object'){
-    if(q.same&&(bufNode||GL.n)&&cursor.parentNode){JOIN=cursor.parentNode;JOIN.attnCut=true} /* {says, same}: what it shows, and no new line: the next read goes on in this one, at a read or in a line cut short as it typed (VM/370's TERMINAL ATTN OFF) */
+    if(q.same&&(SS.bufNode||GL.n)&&cursor.parentNode){JOIN=cursor.parentNode;JOIN.attnCut=true} /* {says, same}: what it shows, and no new line: the next read goes on in this one, at a read or in a line cut short as it typed (VM/370's TERMINAL ATTN OFF) */
     take=!!q.take; /* {take}: a running program catches the interrupt while it computes, no read up: its handler runs and it goes on */
     if(q.nl||q.cr||q.rev){ /* the machine's terminal driver echoes it its own way ({says, rev, nl, cr, blank}: driverEcho) */
       driverEcho(q);
       q='';
     }else
-    if(q.fresh&&!bufNode&&cursor.parentNode){ /* {fresh}: a running program's ^C, echoed where a glass terminal's cursor is: after a whole line, at the start of the next; what comes next (its handler's output, or the prompt) goes on in that line */
+    if(q.fresh&&!SS.bufNode&&cursor.parentNode){ /* {fresh}: a running program's ^C, echoed where a glass terminal's cursor is: after a whole line, at the start of the next; what comes next (its handler's output, or the prompt) goes on in that line */
       var ln=cursor.parentNode,typing=GL.n>0&&ln===out.lastElementChild&&ln.opening; /* typing: output with no newline going out in that line now, which the echo goes after */
-      if(!(OPEN&&OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
-      atCursor(q.says==null?'^C':q.says);if(ln===out.lastElementChild&&!typing)OPEN=JOIN=ln;
+      if(!(SS.OPEN&&SS.OPEN===ln)&&!typing){ln=document.createElement('div');ln.className='line';ln.appendChild(cursor);out.appendChild(ln);trim(out,240)}
+      atCursor(q.says==null?'^C':q.says);if(ln===out.lastElementChild&&!typing)SS.OPEN=JOIN=ln;
       q='';
     }else q=q.says;
   }
@@ -7234,15 +7238,15 @@ function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt *
   if(take){HOLD=false;resumeHeld();return}
   HOLD=false; /* and, as the tty did, undo a ^S: nothing waits for a ^Q that will not come */
   if(TELE.on&&buf){ /* V7's flushtty: what was typed ahead is thrown away; what the paper shows of it stays */
-    if(bufNode&&bufNode.parentNode)bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()),bufNode);
+    if(SS.bufNode&&SS.bufNode.parentNode)SS.bufNode.parentNode.insertBefore(document.createTextNode(shownBuf()),SS.bufNode);
     setBuf('');
   }
-  if(READ&&TRAP){finishRead(INT);return}
-  if(bufNode&&!READ){ /* at a prompt: give up on this line */
-    if(MODE!=='shell')return;
+  if(SS.READ&&TRAP){finishRead(INT);return}
+  if(SS.bufNode&&!SS.READ){ /* at a prompt: give up on this line */
+    if(SS.MODE!=='shell')return;
     leavePrompt();
     if(V7SH()&&V7.trap[2]){run(V7.trap[2]);return} /* V7's sh: a trap set on 2 runs its command; '' (ignored), only the line goes */
-    if(bsh&&it){var pl=cursor.parentNode,t0=pl&&pl.textContent;OPEN=JOIN=pl;STATUS=130;SIGLIVE=true;queue(function(){trapRun(it,false);queue(function(){if(pl&&(pl.textContent!==t0||out.lastElementChild!==pl))typeLine('');STATUS=130;SIGLIVE=true})});nextPrompt();return} /* bash: the trap at once, in the line of the ^C; readline then starts a new line of its own */
+    if(bsh&&it){var pl=cursor.parentNode,t0=pl&&pl.textContent;SS.OPEN=JOIN=pl;STATUS=130;SIGLIVE=true;queue(function(){trapRun(it,false);queue(function(){if(pl&&(pl.textContent!==t0||out.lastElementChild!==pl))typeLine('');STATUS=130;SIGLIVE=true})});nextPrompt();return} /* bash: the trap at once, in the line of the ^C; readline then starts a new line of its own */
     if(V7SH()&&V7.trap[2]==null)SHINT=true;
     prompt();
     return;
@@ -7252,18 +7256,18 @@ function interrupt(){ /* ^C: stop whatever is typing and go back to the prompt *
   STATUS=130;SIGLIVE=true;
   wakers.concat(FGP?FGP.wakers:[]).forEach(function(w){w()});
   resumeHeld();
-  if(READ)finishRead(null);
+  if(SS.READ)finishRead(null);
 }
 function eof(k){ /* ^D: end of input, or logout at an empty prompt */
-  var q=k&&PH.onEof&&(READ||bufNode&&MODE==='shell')?PH.onEof(k,!!READ):null; /* a machine whose terminal driver echoes the end of a read its own way (VMS's ^Z: " Exit " in reverse video) */
+  var q=k&&PH.onEof&&(SS.READ||SS.bufNode&&SS.MODE==='shell')?PH.onEof(k,!!SS.READ):null; /* a machine whose terminal driver echoes the end of a read its own way (VMS's ^Z: " Exit " in reverse video) */
   if(q){
     driverEcho(typeof q==='string'?{says:q}:q);
-    if(READ){finishRead(ttLine(buf)||null);return}
+    if(SS.READ){finishRead(ttLine(buf)||null);return}
     leavePrompt();prompt();return; /* at the command prompt: it asks again */
   }
-  if(READ){finishRead(ttLine(buf)||null);return}
-  if(bufNode&&MODE==='shell'&&buf&&B43&&CSH&&has(CSHV,'filec')){filec(true);return} /* filec: ^D after a word lists what it could be */
-  if(bufNode&&MODE==='shell'&&!buf&&!PROFILE.dos){leavePrompt();run('exit')}
+  if(SS.READ){finishRead(ttLine(buf)||null);return}
+  if(SS.bufNode&&SS.MODE==='shell'&&buf&&B43&&CSH&&has(CSHV,'filec')){filec(true);return} /* filec: ^D after a word lists what it could be */
+  if(SS.bufNode&&SS.MODE==='shell'&&!buf&&!PROFILE.dos){leavePrompt();run('exit')}
 }
 function ctrlKey(e){
   var k=(e.key||'').toLowerCase();
@@ -7284,7 +7288,7 @@ function teleKey(e){ /* the teletype's own keys: ^G rings its bell; RUB OUT (Del
   if(e.metaKey||e.altKey)return false;
   if(e.ctrlKey&&k==='g'){e.preventDefault();setBuf(buf+'\u0007');ttBell();return true} /* BEL goes into the line, and its echo rings */
   if(!e.ctrlKey&&e.target===kb&&/^(arrowleft|arrowright|home|end)$/.test(k)){e.preventDefault();return true} /* the carriage only goes on along the line */
-  if(!e.ctrlKey&&k==='delete'&&!KEYS){e.preventDefault();interrupt();return true}
+  if(!e.ctrlKey&&k==='delete'&&!SS.KEYS){e.preventDefault();interrupt();return true}
   if(HOLD&&!(e.ctrlKey&&(k==='s'||k==='q'))&&(k.length===1||k==='enter')){HOLD=false;resumeHeld()}
   return false;
 }
@@ -7298,22 +7302,22 @@ document.addEventListener('keydown',function(e){
   keyed=null;
   if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(ESCED||!inTerm(e.target))){ESCED=false;return} /* Escape then Tab (or Shift-Tab): the browser moves focus on, or back */
   if(!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key))ESCED=e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.metaKey;
-  if(KEYS){ /* a full-screen program has every key */
-    if(e.metaKey||e.altKey&&!KEYS.all||e.isComposing)return;
+  if(SS.KEYS){ /* a full-screen program has every key */
+    if(e.metaKey||e.altKey&&!SS.KEYS.all||e.isComposing)return;
     if(e.ctrlKey&&(e.key||'').toLowerCase()==='z'&&tstp()){e.preventDefault();return} /* but ^Z, where there is job control: the tty's SIGTSTP */
     var name=e.ctrlKey&&e.key.length===1?'C-'+e.key.toLowerCase():e.key;
-    if(KEYS.all){ /* one that wants them: the keys a PC keyboard sends as escape sequences, and Alt as Meta (ESC before the key, M-x) */
-      if(/^(Home|End|Delete|Insert|F([1-9]|1[0-2]))$/.test(name)){e.preventDefault();KEYS(e.altKey?'M-'+name:name);return}
+    if(SS.KEYS.all){ /* one that wants them: the keys a PC keyboard sends as escape sequences, and Alt as Meta (ESC before the key, M-x) */
+      if(/^(Home|End|Delete|Insert|F([1-9]|1[0-2]))$/.test(name)){e.preventDefault();SS.KEYS(e.altKey?'M-'+name:name);return}
       if(e.altKey){
         var ak=/^Key([A-Z])$/.test(e.code||'')?e.code.slice(3).toLowerCase():/^Digit(\d)$/.test(e.code||'')?e.code.slice(5):e.key.length===1?e.key:NAMED.test(e.key)?e.key:null; /* the key's own letter, whatever Alt makes of it on a Mac */
         if(ak===null)return;
         if(e.shiftKey&&ak.length===1)ak=ak.toUpperCase();
-        e.preventDefault();KEYS((e.ctrlKey&&ak.length===1?'M-C-':'M-')+ak);return;
+        e.preventDefault();SS.KEYS((e.ctrlKey&&ak.length===1?'M-C-':'M-')+ak);return;
       }
     }
     if(TELE.on&&name==='Delete'&&!e.ctrlKey)name='C-c'; /* RUB OUT: V7's interrupt character */
     if(TELE.on&&name.length===1&&!(name=ttKey(name))){e.preventDefault();return} /* a key the teletype does not have */
-    if(name.length===1||NAMED.test(name)||/^C-/.test(name)){e.preventDefault();if(name.length===1)keyed=name;KEYS(name)}
+    if(name.length===1||NAMED.test(name)||/^C-/.test(name)){e.preventDefault();if(name.length===1)keyed=name;SS.KEYS(name)}
     return;
   }
   if(TELE.on&&teleKey(e))return;
@@ -7342,7 +7346,7 @@ if(coarse)[['esc','Escape'],['^C','c'],['^D','d'],['^Z','z'],['tab','Tab']].forE
     e.stopPropagation();
     if(SU){if(b[1]==='Escape')suEscape();return} /* SET-UP is up: only esc means anything */
     var named=b[1].length>1;
-    if(KEYS){if(!(b[1]==='z'&&tstp()))KEYS(named?b[1]:'C-'+b[1])}
+    if(SS.KEYS){if(!(b[1]==='z'&&tstp()))SS.KEYS(named?b[1]:'C-'+b[1])}
     else if(!named)ctrlKey({key:b[1],preventDefault:function(){}});
     else if(b[1]==='Tab')tabKey();
     else escKey();
