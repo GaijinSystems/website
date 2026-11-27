@@ -1,0 +1,9 @@
+/* PHOSPHOR-9 terminal: machine "v7-1979", the video terminal (a VT100-class glass) showing the character attributes a
+   program asks for with SGR: bold, underline, reverse and blink, which the engine marks .k1 .k4 .k2 .k5 (VT100 User
+   Guide, SGR). The Teletype Model 33 has none.
+   Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
+.line .k1{font-weight:bold}
+.line .k2{background:var(--phos);color:#020603;text-shadow:none}
+.line .k4{text-decoration:underline;text-underline-offset:.15em}
+.line .k5{animation:blink 1.06s steps(1) infinite}
+@media (prefers-reduced-motion:reduce){.line .k5{animation:none}}

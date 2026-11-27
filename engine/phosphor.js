@@ -931,14 +931,18 @@ function strip(s,raw){return raw||isData(s)?String(s):plain(s)} /* what goes dow
    the start of the row); HT to the next stop of 8; VT and FF go down a line in the same column, as LF does without the tty's CR; CR
    goes back to the start of the row; SO and SI shift between G0 and G1 (ESC ( and ESC ) choose them: 0 is DEC's line drawing); CAN
    ends a sequence, SUB ends it and shows the error character (VT100's checkerboard, VT220's reversed ?). ESC sequences are taken
-   whole and show nothing, but for ESC 7/8, ESC D/E, ESC c, and CSI's C D G H/f K J and m (bold, underline and reverse as the
-   machine's .k1 .k4 .k2 where it has them: Linux's VT220). The glass is lines, not a screen: what moves up a row is not followed (a
-   CUP's row, CUU, RI), and ESC c, CSI 2J or 3J, and CSI J after a CUP to row 1 clear it as clear does. Each line starts afresh
-   (attributes and character sets do not carry over). old: what the open line it goes on in shows already, col: its column there */
+   whole and show nothing, but for ESC 7/8, ESC D/E, ESC c, and CSI's C D G H/f K J and m (bold, underline, reverse and blink as the
+   machine's .k1 .k4 .k2 .k5 where its terminal has them). The glass is lines, not a screen: what moves up a row is not followed (a
+   CUP's row, CUU, RI), and ESC c, CSI 2J or 3J, and CSI J after a CUP to row 1 clear it as clear does. The attributes and character
+   sets are the terminal's (VTS), not the line's: they stay for the lines after it and the prompt until an SGR 0, SI or ESC c changes
+   them (xterm charproc.c; real XTerm(398)). old: what the open line it goes on in shows already, col: its column there */
 var DECG={_:' ','`':'◆',a:'▒',b:'␉',c:'␌',d:'␍',e:'␊',f:'°',g:'±',h:'␤',i:'␋',j:'┘',k:'┐',l:'┌',m:'└',n:'┼',o:'⎺',p:'⎻',q:'─',r:'⎼',s:'⎽',t:'├',u:'┤',v:'┴',w:'┬',x:'│',y:'≤',z:'≥','{':'π','|':'≠','}':'£','~':'·'};
 var VTCTL=/[\u0000\u0006-\u0008\u000b-\u001f\u007f]/;
+var VTS={b:0,u:0,rv:0,bl:0,G:['B','B'],gl:0}; /* the terminal's SGR attributes and character sets, as the last line left them */
+function vtK(){return VTS.rv?'2':VTS.b?'1':VTS.u?'4':VTS.bl?'5':''} /* the .k class the next character written gets ('' plain) */
+function vtOn(){return !!vtK()||VTS.G[VTS.gl]!=='B'}
 function vtLine(s,old,col,data){
-  var rows=[[]],r=0,L=rows[0],W=0,clr=false,b=0,u=0,rv=0,G=['B','B'],gl=0,sc=0,pre='',homed=false,sub=PROFILE.bash?'␦':'▒',i,x,c;
+  var rows=[[]],r=0,L=rows[0],W=0,clr=false,b=VTS.b,u=VTS.u,rv=VTS.rv,bl=VTS.bl,G=VTS.G.slice(),gl=VTS.gl,sc=0,pre='',homed=false,sub=PROFILE.bash?'␦':'▒',i,x,c;
   for(i=0;i<old.length;i++)L.push({c:old.charAt(i),k:'',p:''});
   if(col===undefined)col=old.length;
   function w(){if(!W)W=Math.max(2,Math.min(cols(),999));return W}
@@ -946,7 +950,7 @@ function vtLine(s,old,col,data){
   function put(ch){
     if(G[gl]==='0'&&has(DECG,ch))ch=DECG[ch];
     while(L.length<col)L.push({c:' ',k:'',p:''});
-    L[col++]={c:ch,k:rv?'2':b?'1':u?'4':'',p:pre};pre='';
+    L[col++]={c:ch,k:rv?'2':b?'1':u?'4':bl?'5':'',p:pre};pre='';
   }
   function down(){r++;L=rows[r]||(rows[r]=[])}
   function clear(){clr=true;rows=[[]];r=0;L=rows[0]}
@@ -969,7 +973,7 @@ function vtLine(s,old,col,data){
     }
     if(i>=s.length||it||/^[<=>?]/.test(p))return;
     var P=p.split(';').map(function(v){return parseInt(v,10)||0}),n=Math.max(1,P[0]);
-    if(y==='m')for(var j=0;j<P.length;j++){var v=P[j];if(!v)b=u=rv=0;else if(v===1)b=1;else if(v===4)u=1;else if(v===7)rv=1;else if(v===22)b=0;else if(v===24)u=0;else if(v===27)rv=0;else if((v===38||v===48)&&P[j+1]===5)j+=2;else if((v===38||v===48)&&P[j+1]===2)j+=4}
+    if(y==='m')for(var j=0;j<P.length;j++){var v=P[j];if(!v)b=u=rv=bl=0;else if(v===1)b=1;else if(v===4)u=1;else if(v===5)bl=1;else if(v===7)rv=1;else if(v===22)b=0;else if(v===24)u=0;else if(v===25)bl=0;else if(v===27)rv=0;else if((v===38||v===48)&&P[j+1]===5)j+=2;else if((v===38||v===48)&&P[j+1]===2)j+=4}
     else if(y==='C')col=Math.min(rs()+w()-1,col+n);else if(y==='D')col=Math.max(rs(),col-n);
     else if(y==='G'||y==='`')col=rs()+Math.min(w(),n)-1;
     else if(y==='H'||y==='f'){homed=Math.max(1,P[0])===1;col=Math.min(w(),Math.max(1,P[1]||1))-1}
@@ -995,7 +999,7 @@ function vtLine(s,old,col,data){
       if(i>=s.length)return;
       if(it==='('||it===')')G[it==='('?0:1]=x;
       else if(it)return;
-      else if(x==='c'){clear();col=0;G=['B','B'];gl=0;b=u=rv=0}
+      else if(x==='c'){clear();col=0;G=['B','B'];gl=0;b=u=rv=bl=0}
       else if(x==='7')sc=col;else if(x==='8')col=sc;
       else if(x==='D')down();else if(x==='E'){down();col=0}
       return;
@@ -1015,9 +1019,10 @@ function vtLine(s,old,col,data){
   while(k<o0.length&&k<rows[0].length&&rows[0][k].c===o0.charAt(k)&&!rows[0][k].p&&!rows[0][k].k)k++; /* what the open line keeps as it is */
   var S=rows.map(function(R,n){
     var o='',cur='';
-    for(var j=n?0:k;j<R.length;j++){o+=R[j].p;if(PROFILE.bash&&R[j].k!==cur){o+='\u0005'+(R[j].k||'z');cur=R[j].k}o+=R[j].c}
+    for(var j=n?0:k;j<R.length;j++){o+=R[j].p;if(R[j].k!==cur){o+='\u0005'+(R[j].k||'z');cur=R[j].k}o+=R[j].c}
     return o+(cur?'\u0005z':'')+(n===rows.length-1?pre:'');
   });
+  VTS={b:b,u:u,rv:rv,bl:bl,G:G,gl:gl};
   return {s:S.join('\n'),k:k,col:col,end:L.length,clear:clr};
 }
 function typeLine(text,cls,cb,opt){
@@ -1044,7 +1049,7 @@ function typeLine(text,cls,cb,opt){
     text=UP(text);
     var above=side&&bufNode?bufNode.parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
     var vt=null,keep=null; /* a Unix machine's glass: the control characters in it as the terminal takes them (vtLine) */
-    if(!TELE.on&&!PROFILE.noUnix&&!opt.href&&(VTCTL.test(text=String(text))||/[\u0001-\u0005]/.test(text)&&isData(text)||more&&more.vtCol!==undefined)){
+    if(!TELE.on&&!PROFILE.noUnix&&!opt.href&&(VTCTL.test(text=String(text))||/[\u0001-\u0005]/.test(text)&&isData(text)||more&&more.vtCol!==undefined||vtOn())){
       var was='';if(more)more.childNodes.forEach(function(n){if(n!==cursor)was+=n.textContent});
       var base=was.lastIndexOf('\n')+1;vt=vtLine(text,was.slice(base),more?more.vtCol:undefined,!!opt.raw||isData(text));
       if(vt.clear){afterglow(term.scrollTop,.55,900,true);out.textContent='';log.textContent='';more=null}
@@ -1154,6 +1159,14 @@ function refit(){ /* rows already printed re-fit on rotate/resize; not while a f
   var c=cols();for(var i=0;i<gs.length;i++)squeeze(gs[i],c);
 }
 window.addEventListener('resize',refit);
+var OVR=''; /* what the line the prompt went over still shows after the prompt, until typing covers it (showPrompt, renderBuf) */
+function cutText(el,n){ /* el's text from its n-th character on goes (the cursor stays) */
+  Array.from(el.childNodes).forEach(function(c){
+    if(c===cursor)return;var l=c.textContent.length;
+    if(n<=0)c.remove();else if(l>n){if(c.nodeType===3)c.data=c.data.slice(0,n);else cutText(c,n)}
+    n-=l;
+  });
+}
 var MODE='shell',JOIN=null,OPEN=null; /* shell | login | password (password input is not echoed). JOIN: the line the next prompt goes on in (interrupt); OPEN: a line of output left open (echo -n), which the next output goes on in */
 var AHEAD=[]; /* keys typed between one key read and the next of a program that reads every key */
 function ahead(){var f=function(k){AHEAD.push(k)};f.all=true;f.ahead=true;return f}
@@ -1166,10 +1179,15 @@ function showPrompt(p,mode,rev){ /* rev: the prompt in reverse video (a program 
   MODE=mode||'shell';OPEN=null; /* what comes after the prompt and what is typed starts a line of its own */
   if(p)announce(UP(p)); /* login: and Password: ask for something; the shell prompt is just noise */
   var d=JOIN&&JOIN===out.lastElementChild?JOIN:document.createElement('div');d.className='line';d.cut=d===JOIN&&!!d.attnCut;JOIN=null; /* after the text cut short, when nothing came between; cut: by an attention (ATTN OFF), not an echo -n */
+  OVR='';if(d.vtCol!==undefined){ /* the open line's cursor was moved back (a CR, a BS): the prompt and what is typed go over its text from there, as on the terminal */
+    var was='';d.childNodes.forEach(function(n){if(n!==cursor)was+=n.textContent});
+    var at=was.lastIndexOf('\n')+1+d.vtCol;OVR=was.slice(at);cutText(d,at);delete d.vtCol;
+  }
   if(MODE!=='read')HIDE=false;
   bufNode=document.createTextNode(shownBuf());bufTail=document.createTextNode(''); /* bufTail: what is typed after the caret, beyond the cursor */
   var pt=document.createTextNode(UP(p==null?(DASH&&BSH.length?(ST.user==='root'?'# ':'$ '):RP?PROFILE.rootPrompt:shTop()?'$ ':promptFn?promptFn():PROFILE.prompt):p));
-  if(rev&&pt.data){var rs=document.createElement('span');rs.className='rev';rs.appendChild(pt);d.appendChild(rs)}else d.appendChild(pt);
+  var vk=!TELE.on&&!PROFILE.noUnix?vtK():'';OVR=OVR.slice(pt.data.length); /* vk: the attributes a program left the terminal in, which the prompt is written in */
+  if(rev&&pt.data){var rs=document.createElement('span');rs.className='rev';rs.appendChild(pt);d.appendChild(rs)}else if(vk&&pt.data){var ks=document.createElement('span');ks.className='k'+vk;ks.appendChild(pt);d.appendChild(ks)}else d.appendChild(pt);
   d.appendChild(bufNode);d.appendChild(cursor);d.appendChild(bufTail);
   if(TELE.on){ttStrikes(pt.data);bufNode.data=shownBuf()} /* typeahead, echoed from where the prompt leaves the carriage */
   else renderBuf(); /* typeahead with the caret moved back: the cursor where it is */
@@ -6818,7 +6836,7 @@ function renderBuf(){ /* the cursor sits where the caret is: arrows back along t
   if(!bufNode)return;
   var t=shownBuf(),at=t.length;
   if(!TELE.on&&t.length===buf.length&&kb.value===buf)at=Math.min(kb.selectionDirection==='backward'?kb.selectionStart:kb.selectionEnd,t.length);
-  bufNode.data=t.slice(0,at);bufTail.data=t.slice(at);cursor.classList.toggle('mid',at<t.length);scrollBottom();
+  bufNode.data=t.slice(0,at);bufTail.data=t.slice(at)+OVR.slice(t.length);cursor.classList.toggle('mid',!!bufTail.data);scrollBottom();
 }
 function zEcho(){ /* ^Z at a read the shell does: the tty echoes it where the typing is and throws away what was typed (n_tty's isig flushes the line); the read goes on */
   if(!bufNode||!bufNode.parentNode){atCursor('^Z');return}
@@ -6832,7 +6850,7 @@ function setBuf(v){
   renderBuf();
   if(READ&&bufNode&&MODE==='read'&&RO.watch)RO.watch(buf); /* a program that times the keys as they come (the modem's +++) */
 }
-function leavePrompt(){if(bufNode){bufNode.data+=bufTail.data;bufTail.data='';cursor.classList.remove('mid')}bufNode=null;setBuf('');term.classList.remove('idle')}
+function leavePrompt(){if(bufNode){bufNode.data+=bufTail.data;bufTail.data='';cursor.classList.remove('mid')}bufNode=null;OVR='';setBuf('');term.classList.remove('idle')}
 function finishRead(v){var r=READ;READ=null;leavePrompt();r(v)}
 function resumeHeld(){if(held){var h=held;held=null;h()}}
 function submit(){
