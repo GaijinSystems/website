@@ -1930,6 +1930,7 @@ function testExpr(w,name){ /* name: the command's, for bash's error; a number ba
   function one(i){
     var t=w[i];
     if(t==='!'){var r=one(i+1);return {v:!r.v,i:r.i}}
+    if(P.profile.bash&&!dash()&&t==='-v'&&w[i+1]!==undefined)return {v:P.vSet(w[i+1]),i:i+2}; /* bash's -v name: is it set (real trixie bash 5.2.37, g3-eng/real/c10.out) */
     if(P.profile.bash&&/^-[hL]$/.test(t)&&w[i+1]!==undefined){var l=P.find(w[i+1],true,false,true);return {v:!!l&&l.type==='s',i:i+2}} /* bash: a symbolic link (lstat); V7's and 4.3BSD's test had no -h */
     if(/^-[frwdszn]$/.test(t)||t==='-x'&&(P.profile.bash||P.profile.sysv)){ /* -x: not in V7's test, nor 4.3BSD's */
       var x=w[i+1],n=x===undefined?null:P.named(x);

@@ -2648,12 +2648,12 @@ function fnCrash(){ /* bash with no FUNCNEST: the calls go on until its stack ru
 function fnLocal(n,dash){ /* local n: its value kept, to come back when the function returns; bash's starts unset, dash's keeps the value it had */
   var fr=FNFR[FNFR.length-1];
   if(!fr)return false;
-  if(!has(fr.keep,n)){AGEN++;fr.keep[n]={had:has(ENV,n),v:ENV[n],a:ARR[n],i:INTV[n],r:NREF[n]};if(!dash){delete ENV[n];delete ARR[n];delete INTV[n];delete NREF[n]}}
+  if(!has(fr.keep,n)){AGEN++;fr.keep[n]={had:has(ENV,n),v:ENV[n],a:ARR[n],i:INTV[n],r:NREF[n],g:GO.gone};if(!dash){delete ENV[n];delete ARR[n];delete INTV[n];delete NREF[n];if(n==='OPTIND')GO.gone=true}} /* bash's local OPTIND: unset, not 1, until it is given a value (real trixie bash 5.2.37: [$OPTIND] is []) */
   return true;
 }
 function fnUnlocal(fr){
   if(!fr)return;
-  Object.keys(fr.keep).forEach(function(n){var k=fr.keep[n];if(k.had)ENV[n]=k.v;else delete ENV[n];if(k.a)ARR[n]=k.a;else delete ARR[n];if(k.i!==undefined)INTV[n]=k.i;else delete INTV[n];if(k.r!==undefined)NREF[n]=k.r;else delete NREF[n]});
+  Object.keys(fr.keep).forEach(function(n){var k=fr.keep[n];if(k.had)ENV[n]=k.v;else delete ENV[n];if(k.a)ARR[n]=k.a;else delete ARR[n];if(k.i!==undefined)INTV[n]=k.i;else delete INTV[n];if(k.r!==undefined)NREF[n]=k.r;else delete NREF[n];if(n==='OPTIND')GO.gone=k.g});
 }
 function fnSrc(){return PROFILE.bash&&!DASH&&SCRIPTS&&SCRLN?SCRLN.c||SCRLN.name:null} /* the file bash 5.2 says a function was defined in, which its errors are named after wherever it is called: the script
                                                                                 or . file; for a -c string (an eval or trap in one too) "environment", for its standard input (echo ... | bash) "main" */
@@ -2909,7 +2909,7 @@ function bashGetopts(w){
   }
   if(arg===null)delete ENV.OPTARG;else if(arg!==undefined)ENV.OPTARG=arg;
   if(!/^[A-Za-z_]\w*$/.test(name)){typeLine(bashAt()+'getopts: '+(DASH?name+': bad variable name':'`'+name+"': not a valid identifier"),'err');st=DASH?2:1}
-  else ENV[name]=c;
+  else{ENV[name]=c;if(name==='PATH'&&!DASH&&PH.pathKept)PH.pathKept()} /* bash's getopts binds its name without sv_path: getopts a PATH keeps the hash table, dash's empties it (real trixie, g3-eng/real/c3.out, c8.out) */
   queue(function(){STATUS=st});
 }
 var SVHID=null; /* the commands SVCMDS took the place of while a System V sh runs */
@@ -3426,7 +3426,7 @@ function pathSet(n){if(n==='PATH'&&PROFILE.bash&&!CSH&&PH.pathAssigned)PH.pathAs
 function dquote(v){return '"'+v.replace(/(["\\$`])/g,'\\$1')+'"'} /* a value as declare -p shows it */
 var BASHVARS={ /* for bash's declare, export, readonly and unset */
   asg:function(x,decl){var m=asgOf(x);if(!m)return null;try{return setAsg(m,decl)}catch(e){if(!e||e.arith===undefined)throw e;arithBad(e);return false}}, /* null: not an assignment */
-  kind:function(n){return (isArr(n)?(ARR[n].A?'A':'a'):'')+(INTV[n]?'i':'')+(NREF[n]!==undefined?'n':'')||null},
+  kind:function(n){return (isArr(n)?(ARR[n].A?'A':'a'):'')+(INTV[n]?'i':'')+(NREF[n]!==undefined?'n':'')||(bashy()&&!has(ENV,n)&&FNFR.some(function(fr){return has(fr.keep,n)})?'':null)}, /* '': a function's local with no value yet, which declare -p shows as declare -- n (real trixie bash 5.2.37, g3-eng/real/c1.out, c7.out) */
   int:function(n,on){if(on)INTV[n]=true;else delete INTV[n]}, /* declare -i n, declare +i n */
   ints:function(){return Object.keys(INTV)},
   make:function(n,A){ /* declare -a n, declare -A n: false when it is the other kind */
@@ -3446,10 +3446,12 @@ var BASHVARS={ /* for bash's declare, export, readonly and unset */
     delete ENV[n];delete ARR[n];delete INTV[n];if(t===null)delete NREF[n];else NREF[n]=t;
   },
   ref:nrefName,
+  xref:function(n){if(!bashy()||!NREF[n])return n;var t=nref(n);if(t===null){nrefWarn(n);return null}return t.indexOf('[')<0?t:n}, /* the name export (-n) marks for n: what a nameref names; null for a circle, after bash's two warnings (real g3-eng/real/c1.out, c6.out) */
+  refs:function(){return Object.assign(Object.create(null),NREF)}, /* the namerefs and the names they stand for, for declare, declare -p and declare -n with no names */
   unset:function(x){ /* unset name, or unset 'name[i]': false when i is no subscript */
     var m=/^([A-Za-z_]\w*)(?:\[([^\]]*)\])?$/.exec(x);
     if(!m)return false;
-    if(m[2]===undefined&&NREF[m[1]]&&bashy()){var nt=nref(m[1]);if(nt!==null&&nt!==m[1])return BASHVARS.unset(nt)} /* unset r: what r names (unset -n r: BASHVARS.nameref) */
+    if(m[2]===undefined&&NREF[m[1]]&&bashy()){var nt=nref(m[1]);if(nt!==null&&nt!==m[1])return BASHVARS.unset(nt);if(nt===null){nrefWarn(m[1]);delete NREF[m[1]]}} /* unset r: what r names (unset -n r: BASHVARS.nameref); r in a circle: r itself, after two warnings (real g3-eng/real/c4.out, c5.out) */
     if(m[2]===undefined){if(m[1]==='HOME'&&!OWNENV)ENV[GONE]=true;if(m[1]==='OPTIND')GO.gone=true;delete ENV[m[1]];delete ARR[m[1]];delete INTV[m[1]];return true}
     try{var k=arrKey(m[1],m[2])}catch(e){if(!e||e.arith===undefined)throw e;arithBad(e);return true}
     if(k===null)return false;
@@ -3460,12 +3462,15 @@ var BASHVARS={ /* for bash's declare, export, readonly and unset */
 BASHVARS.at=bashAt; /* how a builtin's error starts: bash: or, in a script, name: line N: */
 PH.bashVars=BASHVARS;
 function asgOf(x){return (bashy()?/^([A-Za-z_]\w*)(?:\[([^\]]*)\])?(\+?)=([\s\S]*)$/:/^([A-Za-z_]\w*)()()=([\s\S]*)$/).exec(x)} /* an assignment word: [name, subscript, +, value] */
+var ASGCIRC=false; /* setAsg met a circle of namerefs */
 function setAsg(m,decl){ /* do the assignment asgOf found: name=v, and bash's name[i]=v, name+=v, name=( ... ) and name+=( ... ). decl: declare's a or A
                             for a new array. false once it has said why it can't */
   var n=m[1],i=m[2],v=m[4],app=m[3]==='+',k;
   if(bashy()&&NREF[n]!==undefined){ /* a nameref: what is set is the variable it names; one that names none yet is given its name */
     if(NREF[n]===''&&i===undefined&&!app&&v.charAt(0)!==AMARK){NREF[n]=v;return true}
-    var nt=nref(n);if(nt===null)return false;
+    var nt=nref(n);
+    if(nt===null&&i===undefined&&!app&&v.charAt(0)===AMARK){delete NREF[n];nt=n} /* r=( ... ) with r in a circle: r an array of its own (real g3-eng/real/c7.out) */
+    if(nt===null){ASGCIRC=true;return false} /* r=v: the warning, status 1, and the rest of the line is not run (c4.out L27, c5.out) */
     if(nt.indexOf('[')>=0)return setAsg(asgOf(nt+(app?'+=':'=')+v),decl);
     n=nt;
   }
@@ -3495,7 +3500,9 @@ function setAsg(m,decl){ /* do the assignment asgOf found: name=v, and bash's na
   return true;
 }
 var NREF=Object.create(null); /* bash's namerefs (declare -n r=x): the name each stands for, '' for none yet (real trixie bash 5.2.37, g2-eng/real/n1.out) */
-function nref(n){for(var i=0;i<9&&bashy()&&NREF[n];i++)n=NREF[n];return NREF[n]&&bashy()?null:n} /* the name a nameref ends at; null: a circle of them */
+function nref(n,quiet){var n0=n;for(var i=0;i<9&&bashy()&&NREF[n];i++){n=NREF[n];if(n===n0){if(!quiet)nrefWarn(n0);return null}}return NREF[n]&&bashy()?null:n} /* the name a nameref ends at; null: a circle of them, which bash warns of each time it looks one up (variables.c find_variable_nameref) */
+var NRQUIET=0;
+function nrefWarn(n){if(NRQUIET)return;var t=bashAt()+'warning: '+n+': circular name reference',st;queue(function(){st=STATUS;typeLine(t,'err');queue(function(){STATUS=st},true)})} /* a warning: the status stays as it was (real trixie bash 5.2.37, g3-eng/real/c4.out, c5.out, c9.out) */
 function nrefName(n){var t=bashy()&&NREF[n]?nref(n):n;return t&&t.indexOf('[')<0?t:n} /* the variable to set for n, where it is a whole one */
 var INTV=Object.create(null); /* bash's declare -i: the names whose values are worked out as arithmetic when they are set */
 function intOf(v,was){return String(arith(was!==undefined&&was!==false?'('+(was||'0')+')+('+v+')':v))} /* name+=v adds */
@@ -3550,7 +3557,7 @@ function envOf(k){
     var one=ps?(PIPEST[parseInt(x,10)||0]===undefined?'':String(PIPEST[parseInt(x,10)||0])):arrAt(n,x);
     return el[1]==='#'?String(one.length):one;
   }
-  if(PROFILE.bash&&/^\{#\w+\}$/.test(k))return String(envOf(k.slice(2,-1)).length); /* ${#name}: how long its value is */
+  if(PROFILE.bash&&/^\{#\w+\}$/.test(k)){var ln=k.slice(2,-1);if(bashy()&&NREF[ln]&&nref(ln,true)===null)nrefWarn(ln);return String(envOf(ln).length)} /* ${#name}: how long its value is (a nameref in a circle: bash looks it up twice, so two warnings, real g3-eng/real/c4.out) */
   var sl=PROFILE.bash&&/^\{(\w+|[@*]):([^:}]*)(?::([^}]*))?\}$/.exec(k);
   if(sl){if(DASH)badSub(k);return substr(sl[1],sl[2],sl[3],k)}
   if(bashy()&&k==='PIPESTATUS')return String(PIPEST[0]);
@@ -3641,6 +3648,13 @@ function varAt(t,i){ /* the $name, ${...} or $special at t[i] (the $), as VAR_AT
   if(PROFILE.bash&&!CSH&&t.charAt(i+1)==='{'){var e=braceEnd(t,i,DQ);if(e>0)return [t.slice(i,e+1),t.slice(i+1,e+1)]}
   VAR_AT.lastIndex=i;return VAR_AT.exec(t);
 }
+function vSet(n){ /* bash's [[ -v n ]] and test -v n: a name, a[i] or a positional parameter that is set; a nameref, what it names (real trixie bash 5.2.37, g3-eng/real/c10.out) */
+  var m=/^([A-Za-z_]\w*)\[([^\]]*)\]$/.exec(n);
+  if(m){var k=arrKey(m[1],varsIn(m[2]));return k!==null&&arrGet(m[1],k)!==undefined}
+  if(/^\d+$/.test(n))return +n>0&&+n<ARGS.length;
+  return bashy()&&NREF[n]?varSet(n):has(ENV,n)||isArr(n);
+}
+PH.vSet=vSet;
 function varSet(n){if(NREF[n]&&bashy()){var nt=nref(n);return nt!==null&&(nt.indexOf('[')<0?varSet(nt):envOf('{'+nt+'}')!=='')}return has(ENV,n)||n==='OPTIND'&&PROFILE.bash&&!CSH&&!GO.gone||n==='HOME'&&homeVar()!==null||(n==='USER'||n==='LOGNAME'&&!B43)&&!OWNENV||!CSH&&!!PH.shellVar&&PH.shellVar(n)!=null}
 function badSub(k){throw DASH?{arith:'Bad substitution',st:2,quit:true}:{arith:'${'+k.slice(1,-1)+'}: bad substitution'}}
 function pexp(k){ /* bash 5.2's and dash 0.5.12's ${...} with an operator (subst.c's parameter_brace_expand; dash's expand.c, POSIX's subset):
@@ -3651,7 +3665,7 @@ function pexp(k){ /* bash 5.2's and dash 0.5.12's ${...} with an operator (subst
   if(/^#([A-Za-z_]\w*|\d+|[#?$!@*-])?$/.test(t)||/^[#!]?\w+\[[^\]]*\]$/.test(t)&&!DASH)return t==='#@'||t==='#*'?String(Math.max(0,ARGS.length-1)):null;
   if(/^![\w#?@*]/.test(t)&&!DASH){ /* ${!name}: the variable that name's value names; ${!prefix*} and ${!prefix@}: the names that start so. ${!} and ${!:-word} are $! (subst.c: a name, a digit, # ? @ or * after the !) */
     if((m=/^!([A-Za-z_]\w*)([*@])$/.exec(t))){var N=Object.keys(ENV).concat(Object.keys(ARR)).filter(function(n,i,a){return n.indexOf(m[1])===0&&a.indexOf(n)===i}).sort();return DQ&&m[2]==='@'?(N.length?N.join(QSEP):QNONE):N.join(' ')}
-    if((m=/^!([A-Za-z_]\w*|\d+)$/.exec(t))){if(NREF[m[1]]!==undefined&&bashy())return NREF[m[1]]&&nref(m[1])||''; /* a nameref: the name it ends at (real g2-eng/real/n2.out) */var to=envOf('{'+m[1]+'}');if(to==='')return '';if(!/^([A-Za-z_]\w*(\[[^\]]*\])?|\d+|[#?$!@*-])$/.test(to))throw {arith:to+': invalid variable name'};return envOf('{'+to+'}')}
+    if((m=/^!([A-Za-z_]\w*|\d+)$/.exec(t))){if(NREF[m[1]]!==undefined&&bashy()){if(!NREF[m[1]])return '';var ni=nref(m[1],true);if(ni===null)throw {arith:m[1]+': invalid indirect expansion'};return ni} /* a nameref: the name it ends at (real g2-eng/real/n2.out); a circle: an error (c6.out) */var to=envOf('{'+m[1]+'}');if(to==='')return '';if(!/^([A-Za-z_]\w*(\[[^\]]*\])?|\d+|[#?$!@*-])$/.test(to))throw {arith:to+': invalid variable name'};return envOf('{'+to+'}')}
     badSub(k);
   }
   m=/^([A-Za-z_]\w*|\d+|[#?$!@*-])(\[[^\]]*\])?/.exec(t);
@@ -3681,7 +3695,7 @@ function pexp(k){ /* bash 5.2's and dash 0.5.12's ${...} with an operator (subst
   var L=at?(sub!==null?(n==='PIPESTATUS'?PIPEST.map(String):arrVals(n)):ARGS.slice(1)):null;
   var val=at?L.join(' '):envOf(sub!==null?'{'+n+'['+sub+']}':/^\d+$/.test(n)?n:'{'+n+'}');
   var set=at?L.length>0:/^\d+$/.test(n)?n==='0'||+n<ARGS.length:/^[#?$-]$/.test(n)?true:n==='!'?LASTBG!=='':sub!==null?(function(){var x=arrKey(n,varsIn(sub));return x!==null&&arrGet(n,x)!==undefined})():
-    varSet(n);
+    (function(){NRQUIET++;try{return varSet(n)}finally{NRQUIET--}})(); /* a nameref in a circle: the one warning, from envOf (real g3-eng/real/c9.out) */
   var colon=op.charAt(0)===':',o=colon?op.slice(1):op;
   if(/^[-=?+]$/.test(o)){
     var empty=!set||colon&&val==='';
@@ -3960,7 +3974,7 @@ function parseList(s,o){ /* a line with no top-level ; into [{op,stages:[{words,
     if((ch==="'"||ch==='"')&&(close=ch==='"'&&!CSH?closeDq(s,i):s.indexOf(ch,i+1))>=0){ /* a quote anywhere in a word: a"&"b is a&b */
       var inside=s.slice(i+1,close),given=inside;
       if(CSH)inside=inside.replace(/\\!/g,'!'); /* csh's lexer: a backslash before ! quotes it against history, in either quotes, and goes (sh.lex.c) */
-      if(ch==='"')inside=varsIn(CSH?inside:inside.replace(/\\([$`"\\\n])/g,function(m,x){return x==='\n'?'':guard(x)}),!CSH); /* sh: inside "", a backslash quotes only $ ` " \ and a newline; csh's quotes have no backslash in them */
+      if(ch==='"'){if(check)NRQUIET++;try{inside=varsIn(CSH?inside:inside.replace(/\\([$`"\\\n])/g,function(m,x){return x==='\n'?'':guard(x)}),!CSH)}finally{if(check)NRQUIET--}} /* only reading it (check): no nameref warnings, which come when it runs */ /* sh: inside "", a backslash quotes only $ ` " \ and a newline; csh's quotes have no backslash in them */
       w=(w||'')+inside;quoted=true;
       if(!redir)add(inside+ch,given+ch);
       i=close+1;continue;
@@ -4151,7 +4165,7 @@ function condEval(e,inv){ /* true or false; an arithmetic error is thrown on. in
     var v=dqWord(e.a),u=e.un.charAt(1);if(xt)xt(e.un+' '+q(v));
     if(u==='z')return v==='';
     if(u==='n')return v!=='';
-    if(u==='v')return has(ENV,v)||isArr(v);
+    if(u==='v')return vSet(v);
     if(u==='o'||u==='t')return false;
     if(u==='h'||u==='L'){var l=v?find(v,true,false,true):null;return !!l&&l.type==='s'} /* the link itself (lstat), not what it points to */
     var n=v?find(v,true):null;
@@ -4380,7 +4394,8 @@ function runPipeline(stages){
       if(xtOn())xtrace(st.words,k,keepErr);
       if(k&&k===st.words.length){ /* x=1 y=2 */
         var good=true;
-        try{st.words.forEach(function(x){if(!setAsg(asgOf(x)))good=false})}catch(x){if(!x||x.arith===undefined)throw x;arithBad(x);return}
+        ASGCIRC=false;try{st.words.forEach(function(x){if(!ASGCIRC&&!setAsg(asgOf(x)))good=false})}catch(x){if(!x||x.arith===undefined)throw x;arithBad(x);return}
+        if(ASGCIRC){ASGCIRC=false;STATUS=1;LOOP='abort';return} /* bash's do_assignment failing: jump_to_top_level (DISCARD) */
         if(bashy())BLAST=''; /* and an assignment alone leaves $_ empty */
         STATUS=good?(PROFILE.bash&&SUBST!==null?SUBST:0):1;return; /* bash: x=`cmd` has cmd's status */
       }
@@ -5739,10 +5754,17 @@ function loopStmt(st){
       var L=parsed('x x '+text); /* for's own words before the list: a ( in it is bash's token ( */
       if(!L)return;
       var W=L[0]?L[0].stages[0].words.slice(2):[];
+      var nbad=false;
       (function next(i){
         if(i>=W.length)return;
-        queue(function(){trapHook('DEBUG');xtHead('for '+st.v+' in '+(st.all?'"$@"':oneLine(st.words).replace(/`(?:[^`\\]|\\.)*`/g,function(m){return DPOF[m]||m})));setVar(st.v,W[i]);runBlock(st.body)});
-        queue(function(){if(!over(afterLoop())&&!pipeFull())next(i+1)});
+        queue(function(){trapHook('DEBUG');xtHead('for '+st.v+' in '+(st.all?'"$@"':oneLine(st.words).replace(/`(?:[^`\\]|\\.)*`/g,function(m){return DPOF[m]||m})));
+          if(bashy()&&NREF[st.v]!==undefined){ /* for over a nameref: each word becomes the name it stands for; one that is no name ends the loop with status 1 (execute_cmd.c execute_for_command; real trixie bash 5.2.37, g3-eng/real/c1.out, c6.out, c9.out) */
+            if(!/^[A-Za-z_]\w*(\[[^\]]*\])?$/.test(W[i])){typeLine(bashAt()+'`'+W[i]+"': not a valid identifier",'err');STATUS=1;nbad=true;return}
+            NREF[st.v]=W[i];
+          }
+          else setVar(st.v,W[i]);
+          runBlock(st.body)});
+        queue(function(){if(!nbad&&!over(afterLoop())&&!pipeFull())next(i+1)});
       })(0);
     });
     return;
@@ -6404,6 +6426,7 @@ function arith(e,depth){ /* bash 5.2's expr.c: 64-bit whole numbers, its operato
         var d=0,j=p;for(;j<s.length;j++){if(s.charAt(j)==='[')d++;else if(s.charAt(j)===']'&&!--d)break}
         if(j>=s.length){p=s.length;bad('bad array subscript')}
         sub=s.slice(p+1,j);p=j+1;
+        if(bashy()&&NREF[name]){var nt=nref(name,true);if(nt!==null&&nt.indexOf('[')<0)name=nt} /* r[i] with r a nameref to an array: that array's element (real g3-eng/real/c1.out, c9.out) */
       }
       var only=/^\s*=(?!=)/.test(s.slice(p)); /* name = ...: only assigned, its value not read (bash's readtok: let PATH=1 with PATH a list of folders) */
       if(!noeval&&!DASH&&!only)unsetChk(sub===null?name:'{'+name+'['+sub+']}'); /* bash's set -u: a name read (dash's arithmetic: 0) */
@@ -6426,7 +6449,8 @@ function arith(e,depth){ /* bash 5.2's expr.c: 64-bit whole numbers, its operato
     if(i===null)return envOf(n);
     var k=arrKey(n,i,true);return k===null?'':arrGet(n,k)||'';
   }
-  function put(n,i,v){if(noeval)return v;if(i===null)setVar(n,String(v));else{var k=arrKey(n,i,false);if(k===null)bad('bad array subscript');arrPut(n,k,String(v))}return v}
+  function put(n,i,v){if(noeval)return v;var nt;if(i===null&&bashy()&&NREF[n]){if((nt=nref(n))===null){nrefWarn(n);return v}var ne=/^(\w+)\[([\s\S]*)\]$/.exec(nt);if(ne){n=ne[1];i=ne[2]}} /* a circle of namerefs: bash looks it up twice, warning each time, and sets nothing (real g3-eng/real/c7.out); one naming a[i]: that element (c9.out) */
+    if(i===null)setVar(n,String(v));else{var k=arrKey(n,i,false);if(k===null)bad('bad array subscript');arrPut(n,k,String(v))}return v}
   function* comma(){var v=yield assign();while(tok===','){next();v=yield assign()}return v}
   function* assign(){
     var v=yield cond();
