@@ -339,7 +339,7 @@ var PH=window.Phosphor={
     if(!live)PH.catalogFile=f;
     Object.keys(m||{}).forEach(function(k){var e=m[k];if(live&&e&&typeof e==='object')e.live=true;PH.catalog[k]=e});
   },
-  later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine */
+  later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine, site/... from the page */
     var d=Object.assign({},def);
     d.run=function(a,raw,w){PH.runLater(files,d,a,raw,w)};
     PH.command(d);
@@ -420,10 +420,14 @@ function probeLive(then){ /* live/live.js: the site's own machine, if it has one
   };
   document.body.appendChild(el);
 }
+function fileOf(dir,f){ /* a machine's file, relative to its folder; site/... (or ../../site/...) is the site's, from the page */
+  var s=/^(\.\.\/)*site\//.exec(f);
+  return s?f.slice(s[0].length-5):(dir?dir+'/':'')+f;
+}
 function loadMachine(id,done){ /* in order; a file that fails to load is named on the glass later */
   var M=PH.catalog[id],left=0;
   (M.files||[]).forEach(function(f){
-    var src=M.dir+'/'+f,el;
+    var src=fileOf(M.dir,f),el;
     if(/\.css$/.test(f)){ /* before the site's theme, so the site still wins */
       el=document.createElement('link');el.rel='stylesheet';el.href=src;
       document.head.insertBefore(el,document.querySelector('link[href^="site/"]'));
@@ -2040,7 +2044,7 @@ function dropRoot(){
 /* ---------- programs that load when first run (Phosphor.later). Script tags, so this works from disk too. ---------- */
 var LOADED={},RANH=0,RAND=0; /* hooks and programs already taken up: loads can overlap */
 function loadOne(f){ /* a promise of the programs the file defines, or false */
-  var src=(CAT?CAT.dir+'/':'')+f;
+  var src=fileOf(CAT&&CAT.dir,f);
   if(LOADED[src])return LOADED[src];
   return LOADED[src]=new Promise(function(res){
     var h=PH.hooks.length,d=PH.defs.length,el=document.createElement('script');
