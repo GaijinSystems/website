@@ -8,7 +8,6 @@ Phosphor.content(String.raw`
 #   {site}      the address the page was served from (not set here); {hostname} from a file
 #   {year}      the connected machine's year, from machines/machines.js (not set here)
 
-machine:   v7
 machines:  v7
 name:      gaijin
 email:     support@gaijin.systems

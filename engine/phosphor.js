@@ -329,11 +329,14 @@ function setAlias(L,from,to,n){ /* a new alias replaces any with the same words.
 var PH=window.Phosphor={
   version:'1.0.0',
   upstream:'https://github.com/GaijinSystems/phosphor', /* default for the source command */
-  texts:[],defs:[],hooks:[],seen:{},catalog:{},allowed:[],machine:null,early:[],
+  texts:[],defs:[],hooks:[],seen:{},catalog:{},allowed:[],offered:[],machine:null,defaultMachine:null,early:[],
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
   command:function(def){def.from=me();PH.defs.push(def)},  /* a built-in command, see engine/commands */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
-  machines:function(m){me();Object.assign(PH.catalog,m)}, /* machines/machines.js: what can be plugged in */
+  machines:function(m){ /* machines/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
+    var live=/(^|\/)live\//.test(me());
+    Object.keys(m||{}).forEach(function(k){var e=m[k];if(live&&e&&typeof e==='object')e.live=true;PH.catalog[k]=e});
+  },
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine */
     var d=Object.assign({},def);
     d.run=function(a,raw,w){PH.runLater(files,d,a,raw,w)};
@@ -362,13 +365,16 @@ function notLoaded(){
   var L=[],S=document.querySelectorAll('script[src]');
   for(var i=0;i<S.length;i++){
     var f=S[i].getAttribute('src');
-    if(/(^|\/)(engine|machines|site)\//.test(f)&&!/(^|\/)engine\/phosphor\.js$/.test(f)&&!PH.seen[f])L.push(f); /* only our own files: a page may carry others */
+    if(S[i].hasAttribute('data-probe'))continue; /* live/live.js, which may well not be there: start() says what went wrong with it */
+    if(/(^|\/)(engine|machines|examples|live|site)\//.test(f)&&!/(^|\/)engine\/phosphor\.js$/.test(f)&&!PH.seen[f])L.push(f); /* only our own files: a page may carry others */
   }
   return L;
 }
 
 /* ---------- which machine: chosen before anything is built, because the machine's files
-   have to load first. The site's settings say which are allowed; ?machine=name picks one. ---------- */
+   have to load first. The default is the site's own machine (registered by live/live.js), else the catalog's
+   default:true, else its oldest. "machines:" lists what SET-UP's CONNECT offers (all: every one; unset: none);
+   ?machine=name picks one of those, or any machine at all when the setting is unset. ---------- */
 function setting(name){ /* one site setting, read early: settings end at a block's first == section == */
   var v=null,re=new RegExp('^\\s*'+name+'\\s*:\\s*(.*?)\\s*$','i');
   PH.texts.forEach(function(t){
@@ -383,27 +389,34 @@ function setting(name){ /* one site setting, read early: settings end at a block
 }
 function pickMachine(){
   var byYear=function(a,b){return PH.catalog[a].year-PH.catalog[b].year}; /* oldest first, the catalog's order among equals */
-  var all=Object.keys(PH.catalog).sort(byYear);
+  var ids=Object.keys(PH.catalog),all=ids.slice().sort(byYear);
   if(!all.length)return null; /* an index.html that lists its machine's script tags itself */
   var known=function(x){
     if(has(PH.catalog,x))return true;
     PH.early.push('unknown machine "'+x+'": see machines/machines.js');
     return false;
   };
-  var want=list(setting('machines')||'').filter(known);
-  PH.allowed=want.length?want.sort(byYear):all;
-  var def=(setting('machine')||'').toLowerCase(),asked=(new URLSearchParams(location.search).get('machine')||'').toLowerCase();
-  if(def==='random')def=PH.allowed.indexOf(asked)>=0?'':randomMachine(); /* an address that names one wins, and leaves the pick alone */
-  if(def&&PH.allowed.indexOf(def)<0){PH.early.push('machine: "'+def+'" is not one of the machines allowed');def=''}
-  PH.machine=PH.allowed.indexOf(asked)>=0?asked:def||PH.allowed[0];
-  function randomMachine(){ /* machine: random. One pick per browser tab, so a reload is a reboot of the same machine */
-    var k='phosphor-9/machine',m=null,pool=PH.allowed.filter(function(x){return PH.catalog[x].random!==false}); /* random:false sits out the draw */
-    if(!pool.length)pool=PH.allowed; /* unless nothing else is allowed */
-    try{m=sessionStorage.getItem(k)}catch(e){}
-    if(pool.indexOf(m)<0){m=pool[Math.floor(Math.random()*pool.length)];try{sessionStorage.setItem(k,m)}catch(e){}}
-    return m;
-  }
+  var first=function(k){return ids.filter(function(x){return PH.catalog[x][k]})[0]};
+  var def=PH.defaultMachine=first('live')||first('default')||all[0];
+  var v=setting('machines')||'',want=/^all$/i.test(v.trim())?all:list(v).filter(known);
+  if(want.length&&want.indexOf(def)<0)want.push(def); /* the site's own machine is always on the line */
+  PH.offered=want.slice().sort(byYear);
+  PH.allowed=want.length?PH.offered:all;
+  var asked=(new URLSearchParams(location.search).get('machine')||'').toLowerCase();
+  PH.machine=PH.allowed.indexOf(asked)>=0?asked:def;
   return PH.machine;
+}
+function probeLive(then){ /* live/live.js: the site's own machine, if it has one. Not there: nothing to say */
+  if(document.querySelector('script[src="live/live.js"]')){then();return} /* the page loads it itself */
+  var el=document.createElement('script'),done=false;
+  el.src='live/live.js';el.setAttribute('data-probe','');
+  el.onload=el.onerror=function(e){
+    if(done)return;done=true;
+    if(e.type==='load'&&!Object.keys(PH.catalog).some(function(k){return PH.catalog[k]&&PH.catalog[k].live}))
+      PH.early.push('live/live.js registered no machine (a stray ` or ${ inside it also stops it loading)');
+    then();
+  };
+  document.body.appendChild(el);
 }
 function loadMachine(id,done){ /* in order; a file that fails to load is named on the glass later */
   var M=PH.catalog[id],left=0;
@@ -422,8 +435,10 @@ function loadMachine(id,done){ /* in order; a file that fails to load is named o
 }
 function start(){
   if(PH.started)return;PH.started=true;
-  var id=pickMachine();
-  if(id)loadMachine(id,build);else build();
+  probeLive(function(){
+    var id=pickMachine();
+    if(id)loadMachine(id,build);else build();
+  });
 }
 
 function build(){
@@ -435,7 +450,7 @@ var PROFILE=(function(){
   var P={name:'OPERATOR',email:'',speed:1,upper:false,sound:true,protected:[],guestFiles:[],homes:'/usr',loginPrompt:'login: ',rootName:'root',rootPrompt:'# ',loginFailed:'Login incorrect',lsOwner:8,lsSize:8,mailNotice:'you have mail.',notFound:'%s: not found',
     cord:{turns:7,desktop:0,width:18,thickness:3.2,gap:1.8,straight:7.35,sway:2.5},
     title:'',badge:'PHOSPHOR-9',year:CAT&&CAT.year||1979,installed:'',user:'guest',hostname:'',domain:'',source:'',prompt:'$ ',
-    offline:'the network is down.',off:[],machine:'',machines:'',effects:'auto',
+    offline:'the network is down.',off:[],machines:'',effects:'auto',
     welcome:null,about:[],mail:[],commands:[],files:[],dirs:[],man:Object.create(null),aliases:[],sec:Object.create(null),raw:Object.create(null),problems:[]};
   var secs=[];
   function yes(v){return !/^(no|false|off|0)$/i.test(v)}
@@ -444,7 +459,8 @@ var PROFILE=(function(){
     var ck=k.match(/^cord (\w+)$/);
     if(ck&&has(CL,ck[1])){var x=parseFloat(v),L=CL[ck[1]];if(!isNaN(x))P.cord[ck[1]]=Math.min(L[1],Math.max(L[0],x));return}
     if(k==='name'){if(v)P.name=v}
-    else if(/^(email|title|badge|installed|offline|machine|machines)$/.test(k))P[k]=v;
+    else if(/^(email|title|badge|installed|offline|machines)$/.test(k))P[k]=v;
+    else if(k==='machine')P.problems.push('machine: is no longer a setting: the machine is the one in live/, else the default; machines: lists what connect offers');
     else if(k==='homes'){if(/^\/[\w\/-]*$/.test(v))P.homes=v.replace(/\/+$/,'')} /* where home folders live */
     else if(k==='speed'){var n=parseFloat(v);if(n>0)P.speed=n}
     else if(k==='sound')P.sound=yes(v);
@@ -2172,12 +2188,12 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     return ['this terminal is free software (gnu agpl v3 or later).','the source is at:',[url,'',{href:url}]]
       .concat(PROFILE.live?[]:[['you will need a modem from the future.','dim']]); /* not on a machine of today (Debian), which has the network it needs */
   },
-  /* What SET-UP's CONNECT offers: the machines "machines:" allows, oldest first, each {id, name, year, current}. A machine or
+  /* What SET-UP's CONNECT offers: the machines "machines:" lists (none when it is unset), oldest first, each {id, name, year, current}. A machine or
      site file may set Phosphor.connectOffer = function(list){ ... return list } to change it: add, drop or reorder entries,
      give one a note (shown after its year) or its own go() (what choosing it does; the usual one reloads this page with
      ?machine=id), or add lines that are not machines, {text, href}, shown dim (a link when href is set). */
   connectList:function(){
-    var L=PH.allowed.map(function(id){var m=PH.catalog[id]||{};return {id:id,name:m.name||'',year:m.year||'',current:id===PH.machine}});
+    var L=PH.offered.map(function(id){var m=PH.catalog[id]||{};return {id:id,name:m.name||'',year:m.year||'',current:id===PH.machine}});
     if(typeof PH.connectOffer==='function'){
       try{var r=PH.connectOffer(L.slice());if(Array.isArray(r))L=r}
       catch(e){console.error(e)}
@@ -7429,10 +7445,10 @@ function suPages(){ /* the site's own == command: == sections, every one, by its
   return PROFILE.commands.filter(function(c){return c.site});
 }
 function suLabels(){ /* the eight keys: [label, what it does, available, lit, one of a group (f6, f7), what it is] */
-  var P6=suPages(),K7=PH.setupKeys,C=PH.connectList();
+  var P6=suPages(),K7=PH.setupKeys;
   var L=[
     ['HELP',function(){suPage('HELP',PH.helpLines().concat(suKeyHelp()))},true],
-    ['CONNECT',suConnect,C.some(function(x){return x.id&&!x.current})],
+    ['CONNECT',suConnect,true],
     ['ABOUT',function(){suPage('ABOUT',PROFILE.about)},PROFILE.about.length>0],
     ['MAIL',function(){suPage('MAIL',PH.mailLines())},true],
     ['SOURCE',function(){suPage('SOURCE',PH.sourceLines())},true]
@@ -7650,8 +7666,8 @@ function suPage(title,lines){ /* a page of text in the body: HELP, ABOUT, MAIL, 
 }
 function suConnect(){ /* f2: the machines on the line; the one chosen boots from cold */
   var B=suStart('connect','CONNECT','CONNECT');
-  B.appendChild(suEl('div','line','machines on the line:'));
   var L=PH.connectList(),picks=[];
+  B.appendChild(suEl('div','line',L.some(function(x){return x.id})?'machines on the line:':'no machines to connect to.'));
   L.forEach(function(x){
     if(!x.id){B.appendChild(suLine([String(x.text||''),'dim',x.href?{href:x.href}:{}],suCols()));return}
     var n=picks.length,b=suPickButton((x.current?'* ':'  ')+String(x.id).padEnd(8)+' '+(x.name||'')+(x.year?' ('+x.year+')':'')+(x.note?'  '+x.note:''),11,function(){SU.sel=n;suPicks();suGo(x)});
@@ -7661,7 +7677,7 @@ function suConnect(){ /* f2: the machines on the line; the one chosen boots from
   SU.picks=picks;
   SU.sel=Math.max(0,picks.findIndex(function(x){return x.current}));
   suPicks();suKeys();suHint();suFocus();
-  announce('Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.');
+  announce(picks.length?'Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.':'Connect. No machines to connect to.');
 }
 function suPicks(){var B=SU.body.querySelectorAll('.su-pick');for(var i=0;i<B.length;i++)B[i].classList.toggle('sel',i===SU.sel)}
 function suChoose(title,items,done){ /* a machine's pick list: items {text, value, current, disabled}; one with no value is a line
