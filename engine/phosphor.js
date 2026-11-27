@@ -1959,7 +1959,11 @@ function install(n,fn,noh,own){ /* later definitions of the same name win */
   if(own)OWN[n]=true;else delete OWN[n];
   HELP=HELP.filter(function(h){return h[0]!==n});
 }
-PH.defs.forEach(function(d){
+/* The machine's own definitions go in first, then the site's (and any other file's), so a command of the site's wins
+   over the machine's; in load order within each. The engine's shared commands count as the machine's. */
+var MINE=CAT&&CAT.dir?CAT.dir+'/':null;
+function machineDef(d){var f=d.from||'';return /(^|\/)engine\//.test(f)||!!MINE&&f.indexOf(MINE)===0}
+PH.defs.filter(machineDef).concat(PH.defs.filter(function(d){return !machineDef(d)})).forEach(function(d){
   if(typeof d.enabled==='function'&&!d.enabled(PROFILE))return; /* e.g. about, only when there is an about section */
   if(PROFILE.noUnix&&!d.terminal&&/(^|\/)engine\//.test(d.from||''))return; /* terminal: part of the terminal, not the OS */
   var names=(d.names||[]).filter(function(n){return PROFILE.off.indexOf(n)<0});
