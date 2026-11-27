@@ -487,11 +487,11 @@ function grepOpts(w,quiet){ /* grep's words as it reads them: its option letters
   }
   return {fl:fl,rest:rest,pats:pats,max:max,A:ctx.A<0?ctx.C:ctx.A,B:ctx.B<0?ctx.C:ctx.B,sep:gsep,color:col,label:label}; /* -A and -B before -C, whichever came first */
 }
-function sgrGlass(s){ /* SGR codes as the VT220 shows them on the glass: bold (1), underline (4) and reverse (7), as the machine's .k1, .k4 and .k2;
+function sgrGlass(s){ /* SGR codes as the VT220 shows them on the glass: bold (1), underline (4) and reverse (7), as the machine's .k1, .k4 and .k2 (together, kMark);
                          no colours, so 31 or 35 alone show nothing; ESC [ K (erase to the end of the line) leaves nothing to see before the text */
   var o='',on='z',b=0,u=0,r=0;
   String(s).replace(/\u001b\[([0-9;]*)([A-Za-z])|[^\u001b]+|\u001b/g,function(x,p,f){
-    if(f===undefined){var k=r?'2':b?'1':u?'4':'z';if(k!==on){o+='\u0005'+k;on=k}o+=x;return ''}
+    if(f===undefined){var k=P.kMark(b,u,r,0)||'z';if(k!==on){o+='\u0005'+k;on=k}o+=x;return ''}
     if(f==='m')(p===''?['0']:p.split(';')).forEach(function(n){n=+n;if(!n)b=u=r=0;else if(n===1)b=1;else if(n===4)u=1;else if(n===7)r=1;else if(n===22)b=0;else if(n===24)u=0;else if(n===27)r=0});
     return '';
   });

@@ -932,14 +932,22 @@ function strip(s,raw){return raw||isData(s)?String(s):plain(s)} /* what goes dow
    goes back to the start of the row; SO and SI shift between G0 and G1 (ESC ( and ESC ) choose them: 0 is DEC's line drawing); CAN
    ends a sequence, SUB ends it and shows the error character (VT100's checkerboard, VT220's reversed ?). ESC sequences are taken
    whole and show nothing, but for ESC 7/8, ESC D/E, ESC c, and CSI's C D G H/f K J and m (bold, underline, reverse and blink as the
-   machine's .k1 .k4 .k2 .k5 where its terminal has them). The glass is lines, not a screen: what moves up a row is not followed (a
+   machine's .k1 .k4 .k2 .k5 where its terminal has them, all of those on together). The glass is lines, not a screen: what moves up a row is not followed (a
    CUP's row, CUU, RI), and ESC c, CSI 2J or 3J, and CSI J after a CUP to row 1 clear it as clear does. The attributes and character
    sets are the terminal's (VTS), not the line's: they stay for the lines after it and the prompt until an SGR 0, SI or ESC c changes
    them (xterm charproc.c; real XTerm(398)). old: what the open line it goes on in shows already, col: its column there */
 var DECG={_:' ','`':'◆',a:'▒',b:'␉',c:'␌',d:'␍',e:'␊',f:'°',g:'±',h:'␤',i:'␋',j:'┘',k:'┐',l:'┌',m:'└',n:'┼',o:'⎺',p:'⎻',q:'─',r:'⎼',s:'⎽',t:'├',u:'┤',v:'┴',w:'┬',x:'│',y:'≤',z:'≥','{':'π','|':'≠','}':'£','~':'·'};
 var VTCTL=/[\u0000\u0006-\u0008\u000b-\u001f\u007f]/;
 var VTS={b:0,u:0,rv:0,bl:0,G:['B','B'],gl:0}; /* the terminal's SGR attributes and character sets, as the last line left them */
-function vtK(){return VTS.rv?'2':VTS.b?'1':VTS.u?'4':VTS.bl?'5':''} /* the .k class the next character written gets ('' plain) */
+function kMark(b,u,rv,bl){ /* the colour mark's character for these attributes: one alone is its .k digit (1 4 2 5), more than one together
+                              U+E001 to U+E00F, which kCls() gives all their classes for ('' plain) */
+  var n=(b?1:0)+(u?2:0)+(rv?4:0)+(bl?8:0);return n===1?'1':n===2?'4':n===4?'2':n===8?'5':n?String.fromCharCode(0xe000+n):'';
+}
+function kCls(x){ /* the class or classes a colour mark's character gives ('' none: the run is plain) */
+  var c=String(x).charCodeAt(0);
+  return /^[0-9a-f]$/i.test(x)?'k'+x.toLowerCase():c>0xe000&&c<0xe010?['k1','k4','k2','k5'].filter(function(k,i){return c&1<<i}).join(' '):'';
+}
+function vtK(){return kMark(VTS.b,VTS.u,VTS.rv,VTS.bl)} /* the mark the next character written gets ('' plain) */
 function vtOn(){return !!vtK()||VTS.G[VTS.gl]!=='B'}
 function vtLine(s,old,col,data){
   var rows=[[]],r=0,L=rows[0],W=0,clr=false,b=VTS.b,u=VTS.u,rv=VTS.rv,bl=VTS.bl,G=VTS.G.slice(),gl=VTS.gl,sc=0,pre='',homed=false,sub=PROFILE.bash?'␦':'▒',i,x,c;
@@ -950,7 +958,7 @@ function vtLine(s,old,col,data){
   function put(ch){
     if(G[gl]==='0'&&has(DECG,ch))ch=DECG[ch];
     while(L.length<col)L.push({c:' ',k:'',p:''});
-    L[col++]={c:ch,k:rv?'2':b?'1':u?'4':bl?'5':'',p:pre};pre='';
+    L[col++]={c:ch,k:kMark(b,u,rv,bl),p:pre};pre='';
   }
   function down(){r++;L=rows[r]||(rows[r]=[])}
   function clear(){clr=true;rows=[[]];r=0;L=rows[0]}
@@ -1047,7 +1055,7 @@ function typeLine(text,cls,cb,opt){
     res=function(){if(freed)return;freed=true;GL.n--;if(job)GL.bg--;glassNext();res0()};
     if(gone()){res();return}
     text=UP(text);
-    var above=side&&bufNode?bufNode.parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
+    var above=side&&bufNode?bufBox(bufNode).parentNode:null,more=!above&&OPEN&&OPEN===out.lastElementChild?OPEN:null; /* an aside's line goes in above the one being typed in; more: the line left open, which this goes on in */
     var vt=null,keep=null; /* a Unix machine's glass: the control characters in it as the terminal takes them (vtLine) */
     if(!TELE.on&&!PROFILE.noUnix&&!opt.href&&(VTCTL.test(text=String(text))||/[\u0001-\u0005]/.test(text)&&isData(text)||more&&more.vtCol!==undefined||vtOn())){
       var was='';if(more)more.childNodes.forEach(function(n){if(n!==cursor)was+=n.textContent});
@@ -1089,9 +1097,9 @@ function typeLine(text,cls,cb,opt){
         t=document.createTextNode('');host.insertBefore(t,here());
         i=j+1;step();return;
       }
-      if(ch==='\u0005'){ /* \u0005 and a hex digit: what follows is in that colour (.k0 to .kf, which a machine's CSS gives); with anything else, plain again */
-        var k=text.charAt(i++).toLowerCase();t=document.createTextNode('');
-        if(/^[0-9a-f]$/.test(k)){var ks=document.createElement('span');ks.className='k'+k;ks.appendChild(t);host.insertBefore(ks,here())}
+      if(ch==='\u0005'){ /* \u0005 and a hex digit: what follows is in that colour (.k0 to .kf, which a machine's CSS gives), or kMark's U+E001-U+E00F, in those attributes together; with anything else, plain again */
+        var k=kCls(text.charAt(i++));t=document.createTextNode('');
+        if(k){var ks=document.createElement('span');ks.className=k;ks.appendChild(t);host.insertBefore(ks,here())}
         else host.insertBefore(t,here());
         step();return;
       }
@@ -1159,6 +1167,7 @@ function refit(){ /* rows already printed re-fit on rotate/resize; not while a f
   var c=cols();for(var i=0;i<gs.length;i++)squeeze(gs[i],c);
 }
 window.addEventListener('resize',refit);
+function bufBox(n){return n.parentNode&&n.parentNode.bufBox?n.parentNode:n} /* the typed text's node, or the span that gives it the terminal's attributes (showPrompt) */
 var OVR=''; /* what the line the prompt went over still shows after the prompt, until typing covers it (showPrompt, renderBuf) */
 function cutText(el,n){ /* el's text from its n-th character on goes (the cursor stays) */
   Array.from(el.childNodes).forEach(function(c){
@@ -1187,8 +1196,9 @@ function showPrompt(p,mode,rev){ /* rev: the prompt in reverse video (a program 
   bufNode=document.createTextNode(shownBuf());bufTail=document.createTextNode(''); /* bufTail: what is typed after the caret, beyond the cursor */
   var pt=document.createTextNode(UP(p==null?(DASH&&BSH.length?(ST.user==='root'?'# ':'$ '):RP?PROFILE.rootPrompt:shTop()?'$ ':promptFn?promptFn():PROFILE.prompt):p));
   var vk=!TELE.on&&!PROFILE.noUnix?vtK():'';OVR=OVR.slice(pt.data.length); /* vk: the attributes a program left the terminal in, which the prompt is written in */
-  if(rev&&pt.data){var rs=document.createElement('span');rs.className='rev';rs.appendChild(pt);d.appendChild(rs)}else if(vk&&pt.data){var ks=document.createElement('span');ks.className='k'+vk;ks.appendChild(pt);d.appendChild(ks)}else d.appendChild(pt);
-  d.appendChild(bufNode);d.appendChild(cursor);d.appendChild(bufTail);
+  if(rev&&pt.data){var rs=document.createElement('span');rs.className='rev';rs.appendChild(pt);d.appendChild(rs)}else if(vk&&pt.data){var ks=document.createElement('span');ks.className=kCls(vk);ks.appendChild(pt);d.appendChild(ks)}else d.appendChild(pt);
+  if(vk)[bufNode,bufTail].forEach(function(n){var w=document.createElement('span');w.className=kCls(vk);w.bufBox=true;w.appendChild(n)}); /* and what is typed is echoed in them (xterm's WriteText: every character in the current flags) */
+  d.appendChild(bufBox(bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
   if(TELE.on){ttStrikes(pt.data);bufNode.data=shownBuf()} /* typeahead, echoed from where the prompt leaves the carriage */
   else renderBuf(); /* typeahead with the caret moved back: the cursor where it is */
   out.appendChild(d);trim(out,240);term.classList.add('idle');scrollBottom();
@@ -1201,18 +1211,18 @@ function afterPrompt(lines){ /* lines (lines.open: no newline after the last) fr
                                 (the shell does not know the terminal has been written on). Given while the shell already waits at its
                                 prompt (a process running on after its command), they go there at once */
   LATE.push(lines);
-  if(MODE==='shell'&&bufNode&&bufNode.parentNode&&term.classList.contains('idle'))late(bufNode.parentNode);
+  if(MODE==='shell'&&bufNode&&bufNode.parentNode&&term.classList.contains('idle'))late(bufBox(bufNode).parentNode);
 }
 function late(d){
   var L=[].concat.apply([],LATE),open=!!LATE[LATE.length-1].open;LATE=[];
   if(!L.length)return;
   L.forEach(function(l,i){
     var t=UP(lineOf(l)[0]);
-    if(!i){d.insertBefore(document.createTextNode(t),bufNode);return} /* straight after the prompt; anything typed ahead goes on below */
+    if(!i){d.insertBefore(document.createTextNode(t),bufBox(bufNode));return} /* straight after the prompt; anything typed ahead goes on below */
     var n=document.createElement('div');n.className='line';n.appendChild(document.createTextNode(t));out.appendChild(n);d=n;
   });
   if(!open){var n=document.createElement('div');n.className='line';out.appendChild(n);d=n}
-  d.appendChild(bufNode);d.appendChild(cursor);d.appendChild(bufTail);
+  d.appendChild(bufBox(bufNode));d.appendChild(cursor);d.appendChild(bufBox(bufTail));
   renderBuf();trim(out,240);scrollBottom();
 }
 var promptFn=null; /* a machine whose prompt changes as you go */
@@ -1281,7 +1291,7 @@ function readLine(p,trap,hidden,o){ /* one line from the keyboard, or null at ^D
     h.show();
   });
 }
-function endRead(v){if(READ&&bufNode&&MODE==='read'){var ln=bufNode.parentNode;finishRead(v);if(ln&&ln===out.lastElementChild)OPEN=JOIN=ln}} /* the line ended by the program, not by a key (an alarm): what has been typed stays on the glass,
+function endRead(v){if(READ&&bufNode&&MODE==='read'){var ln=bufBox(bufNode).parentNode;finishRead(v);if(ln&&ln===out.lastElementChild)OPEN=JOIN=ln}} /* the line ended by the program, not by a key (an alarm): what has been typed stays on the glass,
                                                                     and as no RETURN was typed the terminal echoed no newline, so what comes next goes on in that line (the tty driver echoes only what is typed: unverified (source)) */
 function ask(p,then,trap,hidden,o){ /* readLine, then carry on with what was typed */
   var l;
@@ -1388,9 +1398,9 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
   function guard(fn){try{fn()}catch(e){if(S.onThrow)S.onThrow(e);else throw e}}
   function arm(t){if(t.id!=null)return;if(t.every)t.id=setInterval(t.fn,t.ms);else{var ms=t.left!=null?t.left:t.ms;t.due=performance.now()+ms;t.id=setTimeout(t.fn,ms)}}
   function halt(t){if(t.id==null)return;if(t.every)clearInterval(t.id);else{clearTimeout(t.id);t.left=Math.max(0,t.due-performance.now())}t.id=null}
-  function styledRow(d,t,c){ /* \u0005 and a hex digit starts a run in that class, \u0005 and anything else ends it; c: the cursor's column, or -1 */
+  function styledRow(d,t,c){ /* \u0005 and a hex digit (or kMark's U+E001-U+E00F) starts a run in that class (those classes), \u0005 and anything else ends it; c: the cursor's column, or -1 */
     var runs=[],k='',col=0;
-    t.replace(/\u0005([\s\S]?)|[^\u0005]+/g,function(m,x){if(m.charAt(0)==='\u0005')k=/^[0-9a-f]$/i.test(x)?'k'+x.toLowerCase():'';else runs.push({k:k,t:m});return ''});
+    t.replace(/\u0005([\s\S]?)|[^\u0005]+/g,function(m,x){if(m.charAt(0)==='\u0005')k=kCls(x);else runs.push({k:k,t:m});return ''});
     if(c>=0){var vis=runs.reduce(function(n,u){return n+u.t.length},0);if(vis<=c)runs.push({k:'',t:' '.repeat(c-vis+1)})}
     runs.forEach(function(u){
       function put(txt,cur){if(!txt)return;var n;if(cur||u.k){n=document.createElement('span');n.className=cur?'fcur':u.k;n.textContent=txt}else n=document.createTextNode(txt);d.appendChild(n)}
@@ -2210,7 +2220,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
     leave:function(st){if(!PH.bourne.canLeave())return false;bourne(false);STATUS=st;return true}, /* an su newer than this sh is left first */
     canLeave:function(){return !!(BSH.length&&BSH[BSH.length-1].tty&&!SUB&&!SCRIPTS&&!(RP&&RP.su&&RP.bsh>=BSH.length))}}, /* would leave() end a shell started at the terminal */
   subshell:function(){return SUB>0},subExit:function(a){if(!SUBSH||SUB!==SUBSH)return false;STATUS=a[0]===undefined?PREV:(parseInt(a[0],10)||0)&255;LOOP='exit';return true}, /* exit in ( ): that process ends */forked:forked,deadline:deadline,inEval:function(d){DEVAL=Math.max(0,DEVAL+d)},pidNow:function(){var p=PIDNOW;PIDNOW=null;return p},source:function(){return SOURCE},vars:function(t){return unguard(varsIn(t))},unguard:unguard,moved:moved,
-  aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,
+  aliases:PROFILE.aliases.slice(),setAlias:setAlias,jobCmd:jobCmd,jobs:psJobs,stoppedWarn:stoppedWarn,unquote:unquote,has:has,lineOf:lineOf,kMark:kMark,
   say:say,typeLine:typeLine,pause:pause,queue:queue,aside:aside,asideNow:function(){return !!ASIDE},typed:function(){return kb?kb.value:''},sleep:sleep,click:click,load:load,
   sound:function(on){if(on===undefined)return SND.clicks;if(on&&!actx())return false;SND.clicks=!!on;PH.save('sound',SND.clicks===PROFILE.sound?null:SND.clicks);return true}, /* remembered in this browser */
   find:find,ranFrom:ranFrom,pathFind:pathFind,pathDirs:pathDirs,execOk:execOk,runnable:runnable,isProg:isProg,named:named,may:may,mayWrite:mayWrite,unwritable:unwritable,access:access,octMode:octMode,modeBits:modeBits,modeText:modeText,unread:unread,shut:shut,why:whyNot,modeOf:modeOf,norm:norm,put:put,home:home,pathOf:pathOf,body:body,fsize:fsize,efsDir:efsDir,afterPrompt:afterPrompt,longRow:longRow,
@@ -7392,7 +7402,7 @@ function suLine(l,c){ /* one line of a page, as the glass shows it: links, struc
       var g=suEl('span','gap');g.dataset.n=j-i-1;g.dataset.f=t.charAt(i+1)||' ';g.dataset.w=t.replace(/[\u0001-\u0005]/g,'').length;
       host.appendChild(g);squeeze(g,c);at=host;i=j;continue;
     }
-    if(ch==='\u0005'){var k=t.charAt(++i).toLowerCase();if(/^[0-9a-f]$/.test(k)){var ks=suEl('span','k'+k);host.appendChild(ks);at=ks}else at=host;continue}
+    if(ch==='\u0005'){var k=kCls(t.charAt(++i));if(k){var ks=suEl('span',k);host.appendChild(ks);at=ks}else at=host;continue}
     if(at.lastChild&&at.lastChild.nodeType===3)at.lastChild.data+=ch;else at.appendChild(document.createTextNode(ch));
   }
   return d;
