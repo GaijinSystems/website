@@ -164,8 +164,9 @@ function iputils(a){
       if(ch==='c'){if((c=count(v,1,Infinity,'invalid argument'))===null)return}
       else if(ch==='s'){if((sz=count(v,0,65507,'invalid -s value'))===null)return}
       else if(ch==='w'){if((dl=count(v,0,2147483647,'invalid argument'))===null)return}
-      else if(ch==='i'){var m=/^\s*[-+]?(\d+\.?\d*|\.\d+)?/.exec(v);iv=parseFloat(m[0])||0;
-        if(m[0].length<v.length){P.typeLine('ping: option argument contains garbage: '+v.slice(m[0].length),'err');P.typeLine('ping: this will become fatal error in the future','err')}}
+      else if(ch==='i'){var m=/^\s*[-+]?((\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)?/.exec(v);iv=parseFloat(m[0])||0; /* strtod's way, with its exponent */
+        if(m[0].length<v.length){P.typeLine('ping: option argument contains garbage: '+v.slice(m[0].length),'err');P.typeLine('ping: this will become fatal error in the future','err')}
+        if(iv>2147483.647){die('bad timing interval: '+v,2);return}} /* over INT_MAX ms (real trixie: ping -i 2147484 says so, status 2, before it looks at the rest) */
       else if(ch==='q')quiet=true;else if(ch==='n')num=true;else if(ch==='4')fam=4;else if(ch==='6')fam=6;else if(ch==='D')stamp=true;
       else if(ch==='h'){use();return}
       else if(ch==='V'){P.typeLine('ping from iputils 20240905');P.typeLine('libcap: yes, IDN: yes, NLS: no, error.h: yes, getrandom(): yes, __fpending(): yes');return}

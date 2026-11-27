@@ -55,7 +55,14 @@ function collect(){
 
 /* ---------- the tar file: POSIX.1-1988 ustar, 512-byte blocks ---------- */
 function field(h,at,len,b){h.set(b.subarray(0,len),at)}
-function octal(h,at,len,v){field(h,at,len,latin(Math.max(0,Math.floor(v)).toString(8).padStart(len-1,'0')))} /* and its NUL, left as it is */
+function octal(h,at,len,v){ /* octal digits and their NUL, left as it is (with no room for the NUL, the whole field, which tar reads too); a number
+                                 too big for that in base 256 (the top bit of the first byte set, then the number big-endian), as GNU tar writes
+                                 and reads one (a uid over 16777215) */
+  v=Math.max(0,Math.floor(v));var o=v.toString(8);
+  if(o.length<=len){field(h,at,len,latin(o.padStart(len-1,'0')));return}
+  for(var i=at+len-1;i>at;i--){h[i]=v%256;v=Math.floor(v/256)}
+  h[at]=128;
+}
 function split(p){ /* [name, prefix] as ustar holds a path: up to 100 bytes, the rest (up to 155) in front at a slash; null when it does not fit */
   var b=utf8(p);
   if(b.length<=100)return [b,new Uint8Array(0)];
@@ -84,10 +91,12 @@ function header(x,ids,size){
   return h;
 }
 function tar(items){ /* the archive's parts, and the paths that could not go in */
-  var parts=[],out=[],len=0,ids={pw:table('/etc/passwd'),gr:table('/etc/group')};
+  var parts=[],out=[],len=0,ids={pw:table('/etc/passwd'),gr:table('/etc/group')},moved=new Map(); /* moved: a file whose first name could not go in -> the file (its next name goes in with its bytes), then that name */
   items.forEach(function(x){
+    if(x.type==='h'&&moved.has(x.n)){var mv=moved.get(x.n);x=typeof mv==='string'?{path:x.path,n:x.n,type:'h',link:mv}:{path:x.path,n:x.n,type:'f',bytes:mv.bytes,was:true}}
     var b=x.type==='f'?x.bytes:null,h=header(x,ids,b?b.length:0);
-    if(!h){out.push(x.path);return}
+    if(!h){out.push(x.path);if(x.type==='f')moved.set(x.n,x);return}
+    if(x.was)moved.set(x.n,x.path);
     parts.push(h);len+=512;
     if(b&&b.length){parts.push(b);len+=b.length;if(b.length%512){parts.push(new Uint8Array(512-b.length%512));len+=512-b.length%512}}
   });
