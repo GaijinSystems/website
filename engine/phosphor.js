@@ -6,11 +6,10 @@
    either version 3 of the License, or (at your option) any later version. It is distributed
    WITHOUT ANY WARRANTY; see the LICENSE file for details.
 
-   You should not need to edit this file. Your words go in site/, your own machine in live/, the
-   example machines in examples/, and commands in engine/commands/. index.html loads them in this order:
+   You should not need to edit this file. Your words go in site/, your own machine in live/, and the
+   example machines, each with its own commands, in examples/. index.html loads them in this order:
 
      engine/phosphor.js        this file: defines window.Phosphor
-     engine/commands/*.js      Phosphor.command({...}) for each built-in command
      examples/machines.js      Phosphor.machines({...}): the machines that can be plugged in
      site/*.js                 Phosphor.content(`...`) text (wins over the machine)
      Phosphor.start()          looks for live/live.js (the site's own machine), loads the chosen
@@ -332,7 +331,7 @@ var PH=window.Phosphor={
   upstream:'https://github.com/GaijinSystems/phosphor', /* default for the source command */
   texts:[],defs:[],hooks:[],seen:{},catalog:{},allowed:[],offered:[],machine:null,defaultMachine:null,early:[],
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
-  command:function(def){def.from=me();PH.defs.push(def)},  /* a built-in command, see engine/commands */
+  command:function(def){def.from=me();PH.defs.push(def)},  /* a command, see a machine's unix/files.js */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
   machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
     var f=me(),live=/(^|\/)live\//.test(f);
@@ -1846,7 +1845,7 @@ function writeFile(p,lines,append,hop){ /* false if it cannot be written */
     sayFull(undefined,abs);
   }
   if(!ex)ex=put(abs,'f',{body:L,owner:ST.user,date:now(),mode:newMode('f')});
-  else{ex.body=L;ex.size=0;ex.date=now();delete ex.raw} /* raw: the bytes an encrypting ed wrote (commands/ed.js), no longer them */
+  else{ex.body=L;ex.size=0;ex.date=now();delete ex.raw} /* raw: the bytes an encrypting ed wrote (unix/ed.js), no longer them */
   if(raw){var RL=L.map(function(l){return lineOf(l)[0]});RL.open=L.open;ex.raw=joinLines(RL);ex.body=RL} /* data: its bytes, read back as they were written */
   WROTE.set(ex,{by:CURRENT,at:++WROTE.n,path:abs}); /* who wrote it last: the disk-full message names them */
   if(B43&&lines.length&&!isRoot()&&ex.mode&&/[sS]/.test(ex.mode.charAt(3)+ex.mode.charAt(6)))ex.mode=modeText(modeBits(ex.mode)&~3072); /* 4.3BSD's rwip(): a write by anyone but root takes off the set-user-ID and set-group-ID bits (sys_inode.c) */
@@ -1942,7 +1941,7 @@ function longRow(name,n,grp){ /* grp: 4.3BSD's ls -g, the group after the owner 
 }
 function row(l,v){var d=Math.max(2,20-l.length);return l+' \u0003'+'.'.repeat(d)+'\u0004 '+v} /* dot leader squeezes on narrow glass */
 
-/* ---------- commands: built-ins from engine/commands, text commands from the content ---------- */
+/* ---------- commands: the machine's (Phosphor.command), text commands from the content ---------- */
 var CMDS=Object.create(null),PATHS={},NOH={},HELP=[];
 var MAN=Object.create(null);
 function page(names,what,syn,desc,bugs,sec){
@@ -1960,12 +1959,11 @@ function install(n,fn,noh,own){ /* later definitions of the same name win */
   HELP=HELP.filter(function(h){return h[0]!==n});
 }
 /* The machine's own definitions go in first, then the site's (and any other file's), so a command of the site's wins
-   over the machine's; in load order within each. The engine's shared commands count as the machine's. */
+   over the machine's; in load order within each. */
 var MINE=CAT&&CAT.dir?CAT.dir+'/':null;
-function machineDef(d){var f=d.from||'';return /(^|\/)engine\//.test(f)||!!MINE&&f.indexOf(MINE)===0}
+function machineDef(d){return !!MINE&&(d.from||'').indexOf(MINE)===0}
 PH.defs.filter(machineDef).concat(PH.defs.filter(function(d){return !machineDef(d)})).forEach(function(d){
   if(typeof d.enabled==='function'&&!d.enabled(PROFILE))return; /* e.g. about, only when there is an about section */
-  if(PROFILE.noUnix&&!d.terminal&&/(^|\/)engine\//.test(d.from||''))return; /* terminal: part of the terminal, not the OS */
   var names=(d.names||[]).filter(function(n){return PROFILE.off.indexOf(n)<0});
   if(!names.length||typeof d.run!=='function')return;
   var own=d.terminal&&!d.path;
@@ -2672,7 +2670,7 @@ function cshAliasArgs(to,W){ /* 4.3BSD csh (sh.parse.c's asyn3, sh.lex.c's getse
    end of its script. BSH: one entry for each such shell running, tty: one reading the terminal */
 var BSH=[],BHID=null,BOURNE_OFF=['history','unset','setenv','unsetenv','unalias','if','@','rehash','end','limit','alias','jobs','fg','bg','logout','set',
   'dirs','pushd','popd','rd','chdir','hashstat','glob','repeat','nohup','onintr','goto','while','switch','breaksw','case','default','endsw','endif','stop','suspend','notify','unlimit','unhash','alloc'];
-var SHSET; /* sh's set (commands/text.js), found once */
+var SHSET; /* sh's set (the machine's unix/text.js), found once */
 var DASH_OFF=['let','declare','typeset','history','logout','shopt','builtin'],DHID=null; /* bash's builtins that dash does not have */
 function hide(L){var H={};L.forEach(function(k){if(has(CMDS,k)){H[k]=CMDS[k];delete CMDS[k]}});return H} /* the builtins in L that the shell now running does not have: off, kept */
 function unhide(H){Object.keys(H).forEach(function(k){CMDS[k]=H[k]})}
@@ -2688,7 +2686,7 @@ function grammar(sh){ /* the shell's grammar and builtins: sh's (true) or the ma
   else if(sh!==!CSH){
     if(sh){
       BHID=hide(BOURNE_OFF);
-      if(!SHSET)SHSET=PH.defs.filter(function(x){return /commands\/text\.js$/.test(x.from||'')&&(x.names||[]).indexOf('set')>=0})[0];
+      if(!SHSET)SHSET=PH.defs.filter(function(x){return /(^|\/)unix\/text\.js$/.test(x.from||'')&&(x.names||[]).indexOf('set')>=0})[0];
       if(SHSET)CMDS.set=SHSET.run; /* sh's set: the variables */
       svOn(true); /* IRIX: System V's builtins too */
     }
@@ -2703,7 +2701,7 @@ function shTop(){ /* is the shell reading now a Bourne shell: one started since 
   return BSH.length>0&&!BSH[BSH.length-1].bash;
 }
 function bourne(on,tty,bash){ /* a Bourne shell starts (tty: at the terminal) or ends. bash: on Debian, a bash at the terminal instead (on IRIX, a csh), which ends the same way */
-  if(on){var fw=FNS,ew=FNENV;if(PROFILE.bash){var inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh}BSH.push({xt:XT,fl:shFlags(),fns:fw,fenv:ew,tty:!!tty,bash:!!bash,pid:tty&&PH.newPid?PH.newPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign(Object.create(null),ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs(),blast:BLAST}:null,traps:tty&&PROFILE.bash?TRAPS:null});XT=false;shFlags({u:false,d:'',s:true});if(tty&&PROFILE.bash){TRAPS=trapsFresh(TRAPS);if(bash)TRAPS.hard=new Set()} /* bash at the terminal may trap what it started with ignored */if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(tty&&PROFILE.bash){var sw=String(SOURCE||'').trim().split(/\s+/);BSH[BSH.length-1].was.blast=sw[sw.length-1];BLAST=sw[0].indexOf('/')>=0?sw[0]:'/usr/bin/'+sw[0];if(/^(\S*\/)?(bash|sh|dash)$/.test(sw[0])&&/bash$/.test(sw[0])===!!bash)ARGS=[sw[0]]} /* $0: the shell's name as it was typed (real trixie: /bin/bash, then echo $0: /bin/bash) */ /* $_: the new one starts with the _ its parent put in its environment, the program's path; the parent's is the last word of the command that started it */if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
+  if(on){var fw=FNS,ew=FNENV;if(PROFILE.bash){var inh=fnInherit();FNS=bash?inh:FNNONE;FNENV=bash?null:inh}BSH.push({xt:XT,fl:shFlags(),fns:fw,fenv:ew,tty:!!tty,bash:!!bash,pid:tty?nextPid():0,start:now(),was:tty?{cwd:ST.cwd,env:Object.assign(Object.create(null),ENV),args:ARGS,ln:[DLN0,DSKIP],al:PH.aliases,back:bash?keep(true):null,jobs:parkJobs(),blast:BLAST}:null,traps:tty&&PROFILE.bash?TRAPS:null});XT=false;shFlags({u:false,d:'',s:true});if(tty&&PROFILE.bash){TRAPS=trapsFresh(TRAPS);if(bash)TRAPS.hard=new Set()} /* bash at the terminal may trap what it started with ignored */if(tty){DLN0=SHLINE;DSKIP=0;ARGS=[bash?(PROFILE.bash?'bash':'csh'):'sh']}if(tty&&PROFILE.bash){var sw=String(SOURCE||'').trim().split(/\s+/);BSH[BSH.length-1].was.blast=sw[sw.length-1];BLAST=sw[0].indexOf('/')>=0?sw[0]:'/usr/bin/'+sw[0];if(/^(\S*\/)?(bash|sh|dash)$/.test(sw[0])&&/bash$/.test(sw[0])===!!bash)ARGS=[sw[0]]} /* $0: the shell's name as it was typed (real trixie: /bin/bash, then echo $0: /bin/bash) */ /* $_: the new one starts with the _ its parent put in its environment, the program's path; the parent's is the last word of the command that started it */if(PROFILE.sysv){if(!tty)BSH[BSH.length-1].opt=has(ENV,'OPTIND')?[ENV.OPTIND]:[];ENV.OPTIND='1'}grammar(shTop());return} /* System V's main.c: OPTIND=1 for getopts */ /* was: one at the terminal is a child process: what it changes goes with it */
   if(!BSH.length)return;
   var b=BSH.pop(),w=b.was;XT=b.xt;shFlags(b.fl);if(b.traps)TRAPS=b.traps;
   if(w){if(w.back)w.back();refill(ENV,w.env);if(PROFILE.bash)BLAST=w.blast;if(find(w.cwd,true))ST.cwd=w.cwd;ARGS=w.args;DLN0=w.ln[0];DSKIP=w.ln[1];PH.aliases=w.al}
@@ -4715,7 +4713,9 @@ function tell(n){ /* the job's notice, once, when it starts: bash [1] and its la
   if(!CSH&&(SCRIPTS||j.sub))return;
   typeLine(notice(control()?++JOBS:0,ids));
 }
-function newPids(n){var ids=[];for(var i=0;i<n;i++)ids.push(PH.newPid());return ids}
+var PIDN=1000; /* a machine without unix/system.js's P.newPid numbers its processes from 1000, as that one does with no == ps == rows */
+function nextPid(){return PH.newPid?PH.newPid():PIDN++}
+function newPids(n){var ids=[];for(var i=0;i<n;i++)ids.push(nextPid());return ids}
 function notice(num,ids){return CSH?'['+num+'] '+ids.join(' '):(PROFILE.bash?'['+num+'] ':'')+ids[ids.length-1]} /* a job's notice as it starts */
 /* Background jobs. A job started with & at the shell's own level runs in a queue of its own beside the one queue (aside), with a
    copy of the shell's state that its steps swap in and out (procGet, procPut): it goes on while the visitor types, ^C does not

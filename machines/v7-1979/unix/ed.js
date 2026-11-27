@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/ed.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: ed, the standard editor. It says "?" when you are wrong, as it should.
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
    Written from its manual page: addresses, a i c d p n l = s g v m t j k u w r e f q Q h H. */

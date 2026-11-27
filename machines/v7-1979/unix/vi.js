@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/vi.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: vi, the visual editor, drawn on the glass through P.fullscreen.
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
    Motions: h j k l w b e W B E 0 ^ $ | f F t T ; , % { } H M L G n N / ? ' ` + - and counts.

@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/text.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: files and text tools (touch, mkdir, rmdir, cp, mv, chmod, grep, wc, sort,
    uniq, head, tail, tr, tee, cal, sleep, true, false, tty, stty, file, sh, printenv, set, du).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.

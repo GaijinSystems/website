@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/shell.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: shell commands (man, alias, echo, clear, exit).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
 (function(P){
@@ -179,7 +180,7 @@ P.command({names:['bg'],noHelpFlag:true,enabled:ctl,run:jc('bg')});
 P.command({names:['wait'],noHelpFlag:true,run:jc('wait')});
 P.command({names:['kill'],noHelpFlag:true,run:jc('kill')});
 
-/* the manual pages of the shell's own commands (read, shift, break, continue and : are in commands/text.js, let in the engine), each in
+/* the manual pages of the shell's own commands (read, shift, break, continue and : are in text.js, let in the engine), each in
    its shell's words: bash's help, V7's sh(1), 4.3BSD's csh(1). Only what the machine has, and on csh machines only csh's */
 var SHPAGES={
   bash:{

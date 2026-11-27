@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/system.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: system commands (dmesg, ps, uptime, hostname, ifconfig, ping, su, rm).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
    What these print comes from the machine (examples/<name>/machine.js, or live/): its == dmesg ==

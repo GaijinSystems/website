@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/people.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: people and time (who, whoami, date, mail).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
 (function(P){

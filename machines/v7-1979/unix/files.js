@@ -1,3 +1,4 @@
+/* origin: phosphor:engine/commands/files.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: file commands (ls, cat, cd, pwd).
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
 
