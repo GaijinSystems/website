@@ -348,7 +348,7 @@ var PH=window.Phosphor={
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine, site/... from the page */
     var d=Object.assign({},def);
     d.run=function(a,raw,w){PH.runLater(files,d,a,raw,w)};
-    d.run.later=true; /* a stub: what the files define replaces it, and nothing that has replaced it since */
+    d.run.later=true; /* a stub: what the files define replaces it, unless another definition of the name has since */
     PH.command(d);
   },
   stubs:function(names,say,o){names.forEach(function(n){PH.command(Object.assign({names:[n],run:function(){say(n)}},o))})}, /* programs that are there and won't run */
@@ -1961,7 +1961,7 @@ function longRow(name,n,grp){ /* grp: 4.3BSD's ls -g, the group after the owner 
 function row(l,v){var d=Math.max(2,20-l.length);return l+' \u0003'+'.'.repeat(d)+'\u0004 '+v} /* dot leader squeezes on narrow glass */
 
 /* ---------- commands: the machine's (Phosphor.command), text commands from the content ---------- */
-var CMDS=Object.create(null),PATHS={},NOH={},HELP=[];
+var CMDS=Object.create(null),PATHS={},NOH={},HELP=[],STUB=Object.create(null); /* STUB: the names whose definition is a Phosphor.later stub (a machine may wrap the entry itself) */
 var MAN=Object.create(null);
 function page(names,what,syn,desc,bugs,sec){
   var F=function(L){return (L||[]).map(function(l){return Array.isArray(l)?[PROFILE.fill(l[0])].concat(l.slice(1)):PROFILE.fill(l)})};
@@ -1971,6 +1971,7 @@ function page(names,what,syn,desc,bugs,sec){
 }
 function install(n,fn,noh){ /* later definitions of the same name win */
   CMDS[n]=fn;NOH[n]=noh;delete PATHS[n];
+  if(fn.later)STUB[n]=true;else delete STUB[n];
   HELP=HELP.filter(function(h){return h[0]!==n});
 }
 /* The machine's own definitions go in first, then the site's (and any other file's), so a command of the site's wins
@@ -2064,7 +2065,7 @@ function load(files){ /* all at once, run in order; true when every one arrived,
     Promise.all([].concat(files).map(loadOne)).then(function(got){
       if(got.some(function(ds){return !ds})){done(false);return}
       got.forEach(function(ds){ds.forEach(function(x){ /* only what was listed, and is still: its manual page and program file are there already, and a site's command of the name stays */
-        (x.names||[]).forEach(function(n){if(has(CMDS,n)&&CMDS[n].later)CMDS[n]=x.run});
+        (x.names||[]).forEach(function(n){if(STUB[n]&&has(CMDS,n))CMDS[n]=x.run});
       })});
       done(true);
     });
