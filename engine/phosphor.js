@@ -330,15 +330,20 @@ function setAlias(L,from,to,n){ /* a new alias replaces any with the same words.
 var PH=window.Phosphor={
   version:'1.0.0',
   upstream:'https://github.com/GaijinSystems/phosphor', /* default for the source command */
-  texts:[],defs:[],hooks:[],seen:{},catalog:{},allowed:[],offered:[],machine:null,defaultMachine:null,early:[],
+  texts:[],defs:[],hooks:[],seen:Object.create(null),catalog:Object.create(null),allowed:[],offered:[],machine:null,defaultMachine:null,early:[],
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
   command:function(def){def.from=me();PH.defs.push(def)},  /* a command, see a machine's unix/files.js */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
   shell:function(f){me();if(typeof f==='function')PH.shellFactory=f}, /* the machine's own shell: f(K) makes it (see "the shell" in build) */
-  machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true) */
+  machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true). Ids are lowercase, as machines: and ?machine= are read */
     var f=me(),live=/(^|\/)live\//.test(f);
     if(!live)PH.catalogFile=f;
-    Object.keys(m||{}).forEach(function(k){var e=m[k];if(live&&e&&typeof e==='object')e.live=true;PH.catalog[k]=e});
+    Object.keys(m||{}).forEach(function(k){
+      var e=m[k];
+      if(!e||typeof e!=='object'){PH.early.push('machine "'+k+'" in '+(f||'the catalog')+' is not a {name, year, dir, files} entry: left out');return}
+      if(live)e.live=true;
+      PH.catalog[k.toLowerCase()]=e;
+    });
   },
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine, site/... from the page */
     var d=Object.assign({},def);
@@ -391,35 +396,35 @@ function setting(name){ /* one site setting, read early: settings end at a block
   });
   return v;
 }
+function firstWith(k){return Object.keys(PH.catalog).filter(function(x){return PH.catalog[x][k]})[0]} /* the catalog's first machine with k set */
 function pickMachine(){
   var byYear=function(a,b){return PH.catalog[a].year-PH.catalog[b].year}; /* oldest first, the catalog's order among equals */
-  var ids=Object.keys(PH.catalog),all=ids.slice().sort(byYear);
+  var all=Object.keys(PH.catalog).sort(byYear);
   if(!all.length)return null; /* an index.html that lists its machine's script tags itself */
   var known=function(x){
     if(has(PH.catalog,x))return true;
     PH.early.push('unknown machine "'+x+'": see '+(PH.catalogFile||'the catalog'));
     return false;
   };
-  var first=function(k){return ids.filter(function(x){return PH.catalog[x][k]})[0]};
-  var def=PH.defaultMachine=first('live')||first('default')||all[0];
-  var v=setting('machines')||'',want=/^all$/i.test(v.trim())?all:list(v).filter(known);
-  if(want.length&&want.indexOf(def)<0)want.push(def); /* the site's own machine is always on the line */
-  PH.offered=want.slice().sort(byYear);
-  PH.allowed=want.length?PH.offered:all;
+  var def=PH.defaultMachine=firstWith('live')||firstWith('default')||all[0];
+  var v=(setting('machines')||'').trim(),want=/^all$/i.test(v)?all:list(v).filter(known);
+  if(v&&want.indexOf(def)<0)want.push(def); /* the site's own machine is always on the line */
+  PH.offered=want.sort(byYear);
+  PH.allowed=v?PH.offered:all; /* unset: ?machine= may pick any machine at all */
   var asked=(new URLSearchParams(location.search).get('machine')||'').toLowerCase();
   PH.machine=PH.allowed.indexOf(asked)>=0?asked:def;
   return PH.machine;
 }
 function probeLive(then){ /* live/live.js: the site's own machine, if it has one. Not there: nothing to say */
   if(document.querySelector('script[src="live/live.js"]')){then();return} /* the page loads it itself */
-  var el=document.createElement('script'),done=false;
-  el.src='live/live.js';el.setAttribute('data-probe','');
-  el.onload=el.onerror=function(e){
-    if(done)return;done=true;
-    if(e.type==='load'&&!Object.keys(PH.catalog).some(function(k){return PH.catalog[k]&&PH.catalog[k].live}))
-      PH.early.push('live/live.js registered no machine (a stray ` or ${ inside it also stops it loading)');
+  var el=document.createElement('script'),wait=setTimeout(fin,5000); /* a server that never answers: as if it were not there */
+  function fin(e){
+    clearTimeout(wait);el.onload=el.onerror=null;
+    if(e&&e.type==='load'&&!firstWith('live'))PH.early.push('live/live.js registered no machine (a stray ` or ${ inside it also stops it loading)');
     then();
-  };
+  }
+  el.src='live/live.js';el.setAttribute('data-probe','');
+  el.onload=el.onerror=fin;
   document.body.appendChild(el);
 }
 function fileOf(dir,f){ /* a machine's file, relative to its folder; site/... (or ../../site/...) is the site's, from the page */
