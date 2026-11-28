@@ -15,7 +15,7 @@ domain:    gaijin.systems
 title:     Gaijin Systems
 speed:     1.25
 uppercase: no
-sound:     on
+sound:     off
 # SET-UP's Teletype row on the V7 machine (a Teletype Model 33; off for each visitor until they turn it on)
 teletype:  yes
 source:    https://github.com/GaijinSystems
