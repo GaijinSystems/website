@@ -343,6 +343,7 @@ var PH=window.Phosphor={
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine, site/... from the page */
     var d=Object.assign({},def);
     d.run=function(a,raw,w){PH.runLater(files,d,a,raw,w)};
+    d.run.later=true; /* a stub: what the files define replaces it, and nothing that has replaced it since */
     PH.command(d);
   },
   stubs:function(names,say,o){names.forEach(function(n){PH.command(Object.assign({names:[n],run:function(){say(n)}},o))})}, /* programs that are there and won't run */
@@ -2057,8 +2058,8 @@ function load(files){ /* all at once, run in order; true when every one arrived,
     W.push(wake);
     Promise.all([].concat(files).map(loadOne)).then(function(got){
       if(got.some(function(ds){return !ds})){done(false);return}
-      got.forEach(function(ds){ds.forEach(function(x){ /* only what was listed: its manual page and program file are there already */
-        (x.names||[]).forEach(function(n){if(has(CMDS,n)&&PROFILE.off.indexOf(n)<0)CMDS[n]=x.run});
+      got.forEach(function(ds){ds.forEach(function(x){ /* only what was listed, and is still: its manual page and program file are there already, and a site's command of the name stays */
+        (x.names||[]).forEach(function(n){if(has(CMDS,n)&&CMDS[n].later)CMDS[n]=x.run});
       })});
       done(true);
     });
