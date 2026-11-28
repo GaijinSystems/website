@@ -28,6 +28,7 @@ P.setup(function(){
   W=P.wreck;
   W.mounts=['/usr']; /* /etc/rc: /etc/mount /dev/rp3 /usr */
   W.lost=lost;W.disk=disk;W.boot=start;
+  W.fails=function(){return !!fails(vital())}; /* whether the next start fails, asked before it */
 });
 function lost(word){ /* the disk under it has changed: exec finds rubbish where the program was (sh's "cannot execute", seen under simh) */
   if(!hot)return false;
@@ -59,10 +60,11 @@ function vital(){ /* what keeps it from coming up, in the order the start meets 
   return {disk:s.disk||null,boot:file('/boot'),unix:file('/unix'),init:file('/etc/init'),sh:file('/bin/sh'),getty:file('/etc/getty'),
     login:file('/bin/login'),passwd:file('/etc/passwd')};
 }
+function fails(v){return v.disk||!(v.boot&&v.unix&&v.init&&v.sh&&v.getty&&v.login&&v.passwd)}
 function start(){
   var v=vital();
   if(v.disk==='restored'){W.reinstall();return true} /* restored from the tape, and started again before it was booted: as new */
-  if(!v.disk&&v.boot&&v.unix&&v.init&&v.sh&&v.getty&&v.login&&v.passwd)return false;
+  if(!fails(v))return false;
   P.queue(function(){
     if(v.disk==='scrambled'){dim('(the disk does not boot: the processor halts. the operator mounts the distribution tape on tm0 and starts its bootstrap.)');tape();return}
     if(v.disk||!v.boot){dim('(the disk\'s bootstrap finds no /boot to load. the operator mounts the distribution tape on tm0 and starts its bootstrap.)');tape();return}

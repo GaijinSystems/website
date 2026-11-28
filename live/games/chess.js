@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/chess.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: the game chess, on V7 and on 4.3BSD, whose chess was an 11-line wrapper that
    ran this same PDP-11 binary in compatibility mode (the two binaries are byte-identical). Ported to
    JavaScript for this terminal from V7's usr/src/games/chess, C and PDP-11 assembly. Built under V7

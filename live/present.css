@@ -1,0 +1,6 @@
+/* gaijin.systems: the presentation (present.js). While it is up the glass's lines fill the glass, so the last one sits on
+   its bottom line; the channel change's static goes over the picture, under the scan lines. */
+html.presenting #out{display:flex;flex-direction:column;min-height:100%;box-sizing:border-box}
+html.presenting .pr-fill{flex:1 0 1.28em}
+@media (pointer:coarse){html.presenting #out{padding-bottom:max(calc(var(--fs)*1.9),42px)}} /* the bottom line stays above a phone's keys: the engine's #full clearance (engine/phosphor.css), kept the same */
+.chg{position:absolute;inset:0;width:100%;height:100%;z-index:2;pointer-events:none}

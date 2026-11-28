@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/unix.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: what V7, 4.3BSD and IRIX share: diff's comparison (Hunt and McIlroy's, as V7's diff.c has it and 4.3BSD's
    and SVR3's keep it), V7's pr (which 4.3BSD kept), Berkeley's more (4.3BSD's, and IRIX's /usr/bsd/more) and the manual pages as
    their files keep them. Each machine's own files load this one with the programs that use it, and keep their own words and options.

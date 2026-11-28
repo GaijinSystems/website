@@ -85,15 +85,15 @@ Phosphor.setup(function(P){
   sys('/usr/games/ttt.k','f',{owner:'bin',size:278,bin:true,mode:'-rw-r--r--'});
   function data(p,size,later,get){sys(p,'f',{owner:'bin',size:size,later:later,body:function(){var L=get();return L?L.slice():[]}})}
   data('/usr/games/lib/fortunes',6841,['games/cstdio.js','games/fortune.js'],function(){return P.fortunes});
-  data('/usr/games/ching.d/hexagrams',58975,['../shared/ching.js'],function(){return P.ching&&P.ching.hexagrams});
-  data('/usr/games/ching.d/macros',1357,['../shared/ching.js'],function(){return P.ching&&P.ching.macros});
+  data('/usr/games/ching.d/hexagrams',58975,['games/ching.js'],function(){return P.ching&&P.ching.hexagrams});
+  data('/usr/games/ching.d/macros',1357,['games/ching.js'],function(){return P.ching&&P.ching.macros});
   sys('/usr/games/ching.d/cno','f',{owner:'bin',bin:true,size:4204});
   sys('/usr/games/ching.d/phx','f',{owner:'bin',bin:true,size:5608});
   ('africa:917 america:548 areas:3898 arith:789 asia:733 babies:401 bard:6853 chinese:138 collectives:1403 ed:3630 elements:2130 europe:752 greek:249 '+
    'inca:301 index:1461 latin:2956 locomotive:163 midearth:274 morse:160 murders:930 poetry:5967 posneg:814 pres:2351 province:314 seq-easy:722 '+
    'seq-hard:872 sexes:405 sov:1652 spell:74 state:2098 trek:1060 ucc:6701').split(' ').forEach(function(e){
     var f=e.split(':'),k=f[0];
-    data('/usr/games/quiz.k/'+k,+f[1],k==='index'?['../shared/quizk.js','../shared/quiz.js']:['../shared/quizk.js'],function(){
+    data('/usr/games/quiz.k/'+k,+f[1],k==='index'?['games/quizk.js','games/quiz.js']:['games/quizk.js'],function(){
       var t=k==='index'?P.quizIndex:P.quizk&&P.quizk[k];return t&&(typeof t==='string'?t.replace(/\n$/,'').split('\n'):t)});
   });
   /* /lib and /usr/include as V7's disk has them: cc's passes, its start-up files and the libraries (the bytes of those cc uses are in

@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/bcd.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: bcd, the punched card, on V7 and 4.3BSD. Ported to JavaScript for this terminal
    from Sixth Edition's bcd.c, which 4.3BSD still shipped. V7's binary is taken to be the same program.
    The source is under this notice:

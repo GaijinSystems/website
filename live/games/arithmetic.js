@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/arithmetic.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: the game arithmetic, on V7 and 4.3BSD. Ported to JavaScript for this
    terminal from V7's usr/src/games/arithmetic.c and 4.3BSD's revision of it, which differs only in
    its random numbers. The 4.3BSD file carries no notice. The V7 source is under this notice:

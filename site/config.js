@@ -6,7 +6,7 @@ Phosphor.content(String.raw`
 #   {email}     email: below
 #   {hostname}  hostname: if set here, else the first part of the page's address, else {owner}
 #   {site}      the address the page was served from (not set here); {hostname} from a file
-#   {year}      the connected machine's year, from machines/machines.js (not set here)
+#   {year}      the connected machine's year, from live/live.js (not set here)
 
 machines:  v7
 name:      gaijin

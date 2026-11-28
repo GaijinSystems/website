@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/quiz.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: the game quiz, on V7 and 4.3BSD. Ported to JavaScript for this terminal from V7's
    usr/src/games/quiz.c and 4.3BSD's games/quiz/quiz.c (4.2 85/01/09), and their quiz.k files, which are here unchanged.
    4.3BSD's source carries no notice, only "quiz.c 4.2 85/01/09"; it is 98% the V7 program. Where they differ: 4.3BSD

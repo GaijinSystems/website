@@ -216,7 +216,7 @@ cmd('diff',function(a,raw,words){
     if(!n||n.prot||n.type==='d'){mesg('cannot open '+f);P.status(2);return}
     var T=P.text(n);then(T.open?T.slice(0,-1):T);
   }
-  lines(f1,function(L0){lines(f2,function(L1){var O=P.unixDiff(L0,L1,opt,bflag);P.say(O);P.status(O.length?1:0)})}); /* ../shared/unix.js */
+  lines(f1,function(L0){lines(f2,function(L1){var O=P.unixDiff(L0,L1,opt,bflag);P.say(O);P.status(O.length?1:0)})}); /* unix/unix.js */
 });
 
 /* ---------- cmp: cmp.c. The first difference, by character and line; -l every one, in octal; -s nothing, the status only ---------- */
@@ -325,8 +325,8 @@ cmd('sum',function(a){
   P.say(O);P.status(bad);
 });
 
-/* ---------- pr: pr.c, as ../shared/unix.js has it ---------- */
-cmd('pr',function(a,raw,words){P.unixPr(a,raw,words)}); /* ../shared/unix.js */
+/* ---------- pr: pr.c, as unix/unix.js has it ---------- */
+cmd('pr',function(a,raw,words){P.unixPr(a,raw,words)}); /* unix/unix.js */
 
 /* ---------- chown and chgrp: chown.c and chgrp.c. chown(2) is the super-user's alone ("Not owner" for anyone else, their own files
    too); a name not in /etc/passwd or /etc/group is refused before that ---------- */

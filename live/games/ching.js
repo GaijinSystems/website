@@ -1,3 +1,4 @@
+/* origin: phosphor:machines/shared/ching.js @ v1.0.0 */
 /* PHOSPHOR-9 terminal: ching, the book of changes, on V7 and 4.3BSD. The hexagrams and the macro package's texts are V7's
    usr/games/ching.d, under the first notice below. V7 has no source for its cno and phx: the casting and the choice of
    text are ported to JavaScript for this terminal from NetBSD's castching.c and printching.c by Guy Harris, which do the
