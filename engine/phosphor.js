@@ -336,6 +336,7 @@ var PH=window.Phosphor={
   command:function(def){def.from=me();PH.defs.push(def)},  /* a command, see a machine's unix/files.js */
   setup:function(fn){me();PH.hooks.push(fn)},     /* machine hook: runs after the file tree exists */
   shell:function(f){me();if(typeof f==='function')PH.shellFactory=f}, /* the machine's own shell: f(K) makes it (see "the shell" in build) */
+  poweron:function(f){me();if(typeof f==='function')PH.startProgram=f}, /* a program that has the glass at power-on instead of the boot and the login (see "boot" in build) */
   machines:function(m){ /* examples/machines.js: what can be plugged in. Entries from live/ are the site's own machine (live:true). Ids are lowercase, as machines: and ?machine= are read */
     var f=me(),live=/(^|\/)live\//.test(f);
     if(!live)PH.catalogFile=f;
@@ -2185,7 +2186,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   /* What SET-UP's CONNECT offers: the machines "machines:" lists (none when it is unset), oldest first, each {id, name, year, current}. A machine or
      site file may set Phosphor.connectOffer = function(list){ ... return list } to change it: add, drop or reorder entries,
-     give one a note (shown after its year) or its own go() (what choosing it does; the usual one reloads this page with
+     give one a note (shown after its year) or its own go() (what choosing it does, even for the one on now; the usual one reloads this page with
      ?machine=id), or add lines that are not machines, {text, href}, shown dim (a link when href is set). */
   connectList:function(){
     var L=PH.offered.map(function(id){var m=PH.catalog[id]||{};return {id:id,name:m.name||'',year:m.year||'',current:id===PH.machine}});
@@ -2197,6 +2198,11 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   connectTo:function(id){var q=new URLSearchParams(location.search);q.set('machine',id);location.search=q.toString()}, /* a cold start on that machine */
   reboot:function(){location.reload()}, /* the power button's quick press: a reload, which keeps what is saved */
+  setupButton:function(on){ /* false hides the SET-UP button (the bezel's and the soft-key row's), true shows it again */
+    document.documentElement.classList.toggle('nosetup',on===false);
+    if(on===false&&SU)suClose(true);
+  },
+  resetMenu:function(on){NOHOLD=on===false}, /* false: holding the power button opens no reset menu (a quick press still restarts); true: it does again */
   columns:function(){return cols()},inColumns:inColumns,fullscreen:fullscreen,program:program,ask:ask,sys:sys,hash:hash,ino:function(nm){return hash(nm,9973)+2},programs:programs,chunk:chunk,joinLast:function(){queue(function(){var l=out.lastElementChild;if(l)SS.OPEN=l})}, /* in turn: what is typed next goes on in the glass's last line (after a prompt that ^D, which the tty does not echo, answered) */
   dirOf:dirOf,nameOf:nameOf,unlink:unlink,unkid:unkid,diskNames:diskNames,renamed:function(n){n.seq=++NSEQ},
   symlink:symlink,colonRows:colonRows,passwd:passwd,pwnam:pwnam,grnam:grnam,uidOf:uidOf,
@@ -2239,6 +2245,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
    the site, or the machine's own recovery (reinstall), brings it back as it came: the site's files there, the visitor's gone.
    Hooks a machine sets in its setup, all optional:
      boot()         at each start, after the terminal's self-test: true when the machine has taken the start over
+     fails()        true when boot() will take the next start over, asked before it (a start program then has none); no side effects
      disk(n, abs, lines)   root wrote something onto a file whose node has disk: set (a disk, or a part of one)
      lost(word, there)   a program is run (there: its file is still there): true once the machine has said what its shell says instead
      ctrl(k)        a control key typed at the terminal (k: 'p' for ^P), at any time but while a full screen or a key read has the keys:
@@ -2247,7 +2254,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
      virtual        those of them whose file system is the kernel's own (/proc): rm -r takes nothing there
    and what it may call: state(), mark(o), wipe(keep), waitKey(ms), bootLines(pick), resume(pick), reinstall(). */
 var WKEY=null,WRECKED=false; /* where the word is kept: the files' key with damage in place of files. WRECKED: the machine has the start, and nothing it does changes the files, so none are kept (the browser's data cleared meanwhile stays cleared) */
-PH.wreck={on:!!PROFILE.destroy,boot:null,disk:null,lost:null,ctrl:null,mounts:[],virtual:[],
+PH.wreck={on:!!PROFILE.destroy,boot:null,fails:null,disk:null,lost:null,ctrl:null,mounts:[],virtual:[],
   state:function(){ /* what the machine has kept of its damage, or null */
     if(!PROFILE.destroy||!WKEY)return null;
     var s=PH.saved(WKEY);return s&&typeof s==='object'&&!Array.isArray(s)?s:null;
@@ -2735,7 +2742,7 @@ function kbInput(composing){
   setBuf(v);
 }
 kb.addEventListener('input',function(e){
-  if(SU){kb.value=SS.KEYS?fed:buf;return} /* SET-UP is up: nothing reaches the machine */
+  if(SU||START){kb.value=SS.KEYS?fed:buf;return} /* SET-UP is up, or a start program has the glass: nothing reaches the machine */
   safeFresh();kbInput(e.isComposing);
 });
 document.addEventListener('keydown',safeFresh,true); /* and so has each key (vi's, ed's lines) */
@@ -2929,15 +2936,18 @@ var ESCED=false; /* the last key was Escape: a Tab now takes the browser's focus
 function inTerm(t){ /* the terminal has the keyboard: its input, or nothing in particular (a link or a button in the page keeps its Tab) */
   return t===kb||t===document.body||t===document.documentElement||!!(t&&t.closest&&t.closest('#screen')&&!t.closest('a,button,input,select,textarea'));
 }
+var MODKEY=/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/; /* a key that is only a modifier */
+function keyName(e){return e.ctrlKey&&e.key.length===1?'C-'+e.key.toLowerCase():e.key} /* a key as programs are given it: 'a', 'Enter', 'C-c' for ^C */
 document.addEventListener('keydown',function(e){
+  if(START){startKey(e);return} /* a start program has the glass: the keys are its, wherever the focus is */
   if(e.target&&e.target.closest&&e.target.closest('.controls,#softkeys'))return; /* the monitor's own buttons keep their keys */
   keyed=null;
   if(e.key==='Tab'&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&(ESCED||!inTerm(e.target))){ESCED=false;return} /* Escape then Tab (or Shift-Tab): the browser moves focus on, or back */
-  if(!/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key))ESCED=e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.metaKey;
+  if(!MODKEY.test(e.key))ESCED=e.key==='Escape'&&!e.ctrlKey&&!e.altKey&&!e.metaKey;
   if(SS.KEYS){ /* a full-screen program has every key */
     if(e.metaKey||e.altKey&&!SS.KEYS.all||e.isComposing)return;
     if(e.ctrlKey&&(e.key||'').toLowerCase()==='z'&&SH.tstp()){e.preventDefault();return} /* but ^Z, where there is job control: the tty's SIGTSTP */
-    var name=e.ctrlKey&&e.key.length===1?'C-'+e.key.toLowerCase():e.key;
+    var name=keyName(e);
     if(SS.KEYS.all){ /* one that wants them: the keys a PC keyboard sends as escape sequences, and Alt as Meta (ESC before the key, M-x) */
       if(/^(Home|End|Delete|Insert|F([1-9]|1[0-2]))$/.test(name)){e.preventDefault();SS.KEYS(e.altKey?'M-'+name:name);return}
       if(e.altKey){
@@ -2978,7 +2988,9 @@ if(coarse)[['esc','Escape'],['^C','c'],['^D','d'],['^Z','z'],['tab','Tab']].forE
     e.stopPropagation();
     if(SU){if(b[1]==='Escape')suEscape();return} /* SET-UP is up: only esc means anything */
     var named=b[1].length>1;
-    if(SS.KEYS){if(!(b[1]==='z'&&SH.tstp()))SS.KEYS(named?b[1]:'C-'+b[1])}
+    var sk=named?b[1]:'C-'+b[1];
+    if(START){if(START.onkey)START.onkey(sk,null);return} /* a start program has the glass */
+    if(SS.KEYS){if(!(b[1]==='z'&&SH.tstp()))SS.KEYS(sk)}
     else if(!named)ctrlKey({key:b[1],preventDefault:function(){}});
     else if(b[1]==='Tab')tabKey();
     else escKey();
@@ -3019,13 +3031,14 @@ var SUKEYS=[],PWR=[],LED=null; /* the SET-UP buttons and power buttons, bezel an
 })();
 
 /* ---------- the power button: a quick press restarts the machine, a hold (HOLDMS) opens the reset menu ---------- */
-var HOLDMS=1500,PRESSED=0; /* PRESSED: when a press was last handled by pointer or key, so the click that follows it is not taken again */
+var HOLDMS=1500,PRESSED=0,NOHOLD=false; /* PRESSED: when a press was last handled by pointer or key, so the click that follows it is not taken again */
 function powerButton(b){
   var t=null,on=false;
   function down(){
     if(on)return;on=true;
-    b.classList.add('hold');if(LED)LED.classList.add('hold');
-    t=setTimeout(function(){t=null;end();suReset()},HOLDMS);
+    var menu=!NOHOLD; /* as it is when the press starts */
+    if(menu){b.classList.add('hold');if(LED)LED.classList.add('hold')} /* the ring and the amber lamp only where a hold opens the menu */
+    t=setTimeout(function(){t=null;end();if(menu)suReset()},HOLDMS);
   }
   function end(){on=false;b.classList.remove('hold');if(LED)LED.classList.remove('hold')}
   function up(go){
@@ -3361,7 +3374,7 @@ function suChooseBack(){ /* Escape from a machine's list: the settings, and the 
   if(f)try{f(null)}catch(e){console.error(e)}
 }
 function suGo(x){
-  if(x.current){suSay('already on '+x.id+'.');return}
+  if(x.current&&typeof x.go!=='function'){suSay('already on '+x.id+'.');return} /* the one on now, unless the site gave it a go() of its own */
   suSay('connecting to '+x.id+'...');
   setTimeout(function(){
     if(typeof x.go==='function')x.go();else PH.connectTo(x.id);
@@ -3448,7 +3461,7 @@ window.addEventListener('keydown',function(e){
 /* tap-to-type: focus on click (not pointerdown), refocus once if the OS bounces it */
 var lastTap=0,bounced=false;
 $('#stage').addEventListener('click',function(e){
-  if(e.target.closest('a,button')||SU)return; /* a link, the monitor's buttons, SET-UP: they keep the keyboard */
+  if(e.target.closest('a,button')||SU||START)return; /* a link, the monitor's buttons, SET-UP: they keep the keyboard; a start program wants none */
   lastTap=Date.now();bounced=false;
   kb.focus({preventScroll:true});
 });
@@ -3565,22 +3578,64 @@ function boot(){
   setTimeout(function(){$('#crt').classList.add('lit')},1300);
   requestAnimationFrame(function(){setTimeout(fxDetect)}); /* after the first frame, during the warm-up */
   if(!coarse)kb.focus({preventScroll:true});
+  if(startProgram())return;
+  usualStart();
+}
+function usualStart(){
   pause(900); /* tube warm-up */
   problems();
   banner();
-  if(PROFILE.destroy&&PH.wreck.boot&&PH.wreck.boot()){WRECKED=true;return} /* wrecked: the machine says how its start fails, and what is typed is the machine's */
+  if(wrecked())return;
   bootLines();
   afterBoot();
 }
-function afterBoot(){ /* the visitor's folders put aside, the login, and the shell */
+function wrecked(){ /* wrecked: the machine says how its start fails, and what is typed is the machine's */
+  if(PROFILE.destroy&&PH.wreck.boot&&PH.wreck.boot()){WRECKED=true;return true}
+  return false;
+}
+/* A start program (Phosphor.poweron(fn) in a machine's or the site's files) has the glass at power-on, before any boot line,
+   at every start (a reload, the power button). fn(S) is called once; returning false
+   leaves the start to the usual boot. A machine whose start will fail (PH.wreck.fails) gets no start program. Until it lets go, no key reaches the machine: S.onkey(name, event), if it sets one, has
+   every key typed anywhere on the page ('a', 'Enter', 'Backspace', 'Delete', 'C-c' for ^C ...; not SET-UP's own keys, a bare
+   modifier, an Alt or Meta chord, a key still being composed, nor Enter or Space on the monitor's own buttons)
+   and the soft-key row's (event null). Returning true from onkey takes the key from the browser too (Tab and Enter on a
+   link are the browser's unless it does). It lets go with one of:
+     S.boot()   the usual start: the warm-up, the self-test, the boot lines and the login
+     S.login()  the guest logged in at once: the glass cleared, no boot lines, no login and none of the login's lines (the
+                welcome, the mail notice, the tap hint), the prompt at the top left. Content mistakes and a wrecked machine's
+                failing start still show. */
+var START=null;
+function startProgram(){ /* false: none, or the machine says its start fails (wreck.fails), or it left the start to the boot */
+  if(!PH.startProgram)return false;
+  if(PROFILE.destroy&&PH.wreck.fails)try{if(PH.wreck.fails())return false}catch(e){console.error(e);return false}
+  var S={onkey:null,boot:function(){if(letGo())usualStart()},login:function(){
+    if(!letGo())return;
+    out.textContent='';term.scrollTop=0;
+    problems();
+    if(!wrecked())afterBoot(true);
+  }};
+  function letGo(){if(START!==S)return false;START=null;return true}
+  var su=!document.documentElement.classList.contains('nosetup'),menu=!NOHOLD; /* as they were: put back if it fails */
+  START=S;
+  try{if(PH.startProgram(S)===false&&letGo())return false}
+  catch(e){console.error(e);if(letGo()){PH.setupButton(su);PH.resetMenu(menu);PROFILE.problems.push('the start program failed: '+e.message);return false}} /* and what it took away, back */
+  return true;
+}
+function startKey(e){
+  var k=e.key||'';
+  if(!k||e.metaKey||e.altKey||e.isComposing||MODKEY.test(k)||(k==='Enter'||k===' ')&&e.target&&e.target.closest&&e.target.closest('.controls,#softkeys'))return; /* Enter and Space on the monitor's own buttons are theirs */
+  k=keyName(e);
+  if(START.onkey&&START.onkey(k,e)===true)e.preventDefault();
+}
+function afterBoot(quiet){ /* the visitor's folders put aside, the login, and the shell. quiet: logged in at once, with none of the login's lines */
   if(NOSYS){typeLine('no system installed.');return} /* no shell: SET-UP is all there is */
   CLASH.forEach(clashSay);queue(function(){SS.STATUS=0}); /* the visitor's folders the site's new files have taken the place of */
-  if(!PROFILE.noLogin){
+  if(!PROFILE.noLogin&&!quiet){
     if(PH.loginOnReturn){typeLine('');pause(300)} /* the RETURN that wakes the line; its CR LF comes before the prompt */
     typeLine(ST.user,'',null,{pre:PROFILE.loginPrompt,hold:700,speed:2.2}); /* first visit: auto-login as guest */
     pause(450);
   }
-  welcome();
+  welcome(quiet);
   prompt();
 }
 function bootLines(pick){ /* the machine coming up: "text @ms" waits after the line. pick(text): false leaves the line out, null stops before it */
@@ -3606,18 +3661,20 @@ function banner(){ /* terminal self-test from the machine's == banner == section
   });
   if(R.length)typeLine('');
 }
-function welcome(){
+function welcome(quiet){ /* quiet: the login's state, none of its lines */
   if(V7M){V7.umask=2;V7.fresh()} /* a new login shell: login.c's umask(02), and none of the last one's */
   if(B43){V7.umask=18;V7.fresh();CSHV.history='40'} /* 4.3BSD: init's umask (022), and the guest's .cshrc's set history=40 */
   if(IRX)V7.umask=18; /* IRIX: init's umask, 022 */
-  say(PROFILE.welcome);
-  if((PH.mailWaiting?PH.mailWaiting():PROFILE.mail.length)&&!SS.RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* where the machine has a mailbox, while letters are in it; the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
+  if(!quiet){
+    say(PROFILE.welcome);
+    if((PH.mailWaiting?PH.mailWaiting():PROFILE.mail.length)&&!SS.RP&&PROFILE.mailNotice)typeLine(PROFILE.mailNotice); /* where the machine has a mailbox, while letters are in it; the letter is the guest's, not root's; a machine that says it itself (Multics) empties the notice */
+  }
   if(IRX&&SS.CSH)delete ENV.TERM; /* IRIX's login sets no TERM on a serial line: .login's tset asks, from /etc/ttytype */
   if(IRX&&SS.CSH)['.cshrc','.login'].forEach(function(f){ /* IRIX's csh, started by login as -csh: it sources ~/.cshrc, then (a login shell) ~/.login */
     var n=find((ST.home==='/'?'':ST.home)+'/'+f);
     if(n&&n.type==='f'&&!n.prot&&may(n,'r'))queue(function(){SH.runScript(textOf(n),null,{name:f})});
   });
-  if(coarse)typeLine(TAPHINT,'dim');
+  if(coarse&&!quiet)typeLine(TAPHINT,'dim');
 }
 boot();
 }

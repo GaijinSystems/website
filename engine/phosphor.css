@@ -185,6 +185,7 @@ body{
 #softkeys{position:absolute;z-index:6;right:6px;bottom:6px;display:flex;gap:4px}
 #softkeys .sys{display:none}
 html.setup #softkeys button:not(.sys):not(.esc){display:none} /* SET-UP is up: only esc and the monitor's keys mean anything */
+html.nosetup .setupkey{visibility:hidden} /* Phosphor.setupButton(false): the button is gone, its place kept */
 @media (pointer:coarse){#full{padding-bottom:max(calc(var(--fs)*1.9),42px)}} /* a full-screen program's last row stays above them */
 #softkeys button{
   font:13px/1 "VT323","Courier New",Courier,monospace;min-width:34px;min-height:30px;padding:0 6px;
