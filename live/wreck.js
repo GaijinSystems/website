@@ -86,7 +86,7 @@ function open(l){
   if(!d){ask();return}
   if(!(d.disk&&d.unit===0))return; /* no such drive, or tm0 with no tape on it: it never answers, and nothing more comes */
   if(!d.name){cantLoad(0);return} /* the raw disk: block 0 is no a.out */
-  var bad=d.off!==0||!!vital().disk; /* no file system there that it can read (a garbled one, unverified, as none) */
+  var bad=d.off!==0; /* not the root file system's offset: none there that it can read (a damaged disk never gets this far) */
   var parts=d.name.split('/').filter(Boolean),n=P.root;
   for(var i=0;i<parts.length;i++){
     var k=n&&n.type==='d'&&!bad&&P.has(n.kids,parts[i])?n.kids[parts[i]]:null;

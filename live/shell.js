@@ -1506,7 +1506,7 @@ function range(L,np,k){ /* the words of L that [np] picks, as 4.3BSD's sh.dol.c 
 function wordsOf(k){var v=envOf(k),l=CSHW[k];return l&&l.s===v?l.w:v.split(/\s+/).filter(Boolean)} /* csh: set z = ( "a b" c ) keeps its words */
 function glob(w){ /* a word with * ? [ ] becomes the names it matches, sorted; no match leaves it as it is */
   if(!/[*?\[]/.test(w))return [w];
-  var abs=w.charAt(0)==='/',found=[abs?'/':''],sure=new Set(); /* sure: matches of the last part that find would give back as they are (no symbolic link, in a folder that may be searched) */
+  var abs=w.charAt(0)==='/',found=[abs?'/':''],sure; /* sure: matches of the last part that find would give back as they are (no symbolic link, in a folder that may be searched) */
   w.split('/').filter(Boolean).forEach(function(seg){
     var next=[];sure=new Set();
     if(!/[*?\[]/.test(seg)){
@@ -1940,7 +1940,7 @@ function braces(s){ /* brace expansion, word by word, outside quotes and `comman
   flush();
   return out;
 }
-var BRACEMAX=100000,BRACEBYTES=1048576; /* bash: the most words, and bytes, one word's braces may make here (see braceWord); a line much longer is slow to run */
+var BRACEMAX=100000,BRACEBYTES=1048576,BIGMAX=BigInt(BRACEMAX),BIGBYTES=BigInt(BRACEBYTES),I64=BigInt('9223372036854775807'); /* bash: the most words, and bytes, one word's braces may make here (see braceWord); a line much longer is slow to run */
 function braceWord(w){ /* one word's expansions, joined with spaces, or the word as typed when there are too many.
      csh: sh.glob.c's Gcat gives glob's words NCARGS-4 bytes and GAVSIZ (NCARGS/6) words of room (4.3BSD's NCARGS 20480, IRIX's 10240), else error("Arguments too
        long."); its braces are expanded in glob, so a word whose braces alone pass that fails as argsBig's would (from 4.3BSD's source): said here as Missing }. is.
@@ -1948,8 +1948,8 @@ function braceWord(w){ /* one word's expansions, joined with spaces, or the word
        "brace expansion: failed to allocate memory for N elements" and the word as typed. Here a word that would make more than BRACEMAX words or BRACEBYTES bytes gets
        that message, with how many it would have made; a real bash with this machine's 2 GB would go on to some millions of words before its memory ran out */
   if(SS.CSH){var nc=B43?20480:10240;return brace1(w,{n:0,b:0,words:Math.floor(nc/6),bytes:nc-4,err:{cshBrace:true,msg:'Arguments too long.'}}).join(' ')}
-  var c=braceCount(w),over=c[0]>BigInt(BRACEMAX)||c[1]>BigInt(BRACEBYTES),R=null;
-  if(!over)try{R=brace1(w,{n:0,b:0,words:BRACEMAX+1,bytes:BRACEBYTES+1,err:{braceBig:true}})}catch(e){if(!e||!e.braceBig)throw e} /* the count is close to brace1's; this stops it if not */
+  var S=new Map([[w,braceSplit(w)]]),c=braceCount(w,S),over=c[0]>BIGMAX||c[1]>BIGBYTES,R=null; /* S: the word's own split, made once for both */
+  if(!over)try{R=brace1(w,{n:0,b:0,words:BRACEMAX+1,bytes:BRACEBYTES+1,err:{braceBig:true},S:S})}catch(e){if(!e||!e.braceBig)throw e} /* the count is close to brace1's; this stops it if not */
   if(R)return R.join(' ');
   typeLine(bashAt()+'brace expansion: failed to allocate memory for '+String(over?c[0]:BRACEMAX+1)+' elements','err');
   return w;
@@ -1978,20 +1978,20 @@ function braceSplit(w){ /* the first {...} in w that expands: {pre, alts, post},
   }
   return null;
 }
-function brace1(w,B){ /* one word's expansions, in order. B: the room for them, {n, b: the words and bytes so far, words, bytes: the most, err: what is thrown when they pass it} */
-  var s=braceSplit(w);
+function brace1(w,B){ /* one word's expansions, in order. B: the room for them, {n, b: the words and bytes so far, words, bytes: the most, err: what is thrown when they pass it, S: splits made already} */
+  var s=B.S&&B.S.has(w)?B.S.get(w):braceSplit(w);
   if(!s){B.n++;B.b+=w.length+1;if(B.n>=B.words||B.b>=B.bytes)throw B.err;return [w]}
-  if(s.big!==undefined)throw B.err;
+  if(s.big!==undefined)throw B.err; /* a guard: braceCount has already refused such a word */
   var R=[];
   s.alts.forEach(function(a){brace1(s.pre+a+s.post,B).forEach(function(x){R.push(x)})});
   return R;
 }
-function braceCount(w){ /* bash: [words, bytes] (BigInts) w's braces make, without making them: what comes before the first brace that expands does not change how many
+function braceCount(w,S){ /* bash: [words, bytes] (BigInts) w's braces make, without making them: what comes before the first brace that expands does not change how many
                            the rest makes, so the counts are kept by what is left (30 {a,b} in a row: 30 counts, not 2^30) */
   var memo=new Map(),Z=BigInt(0),I=BigInt(1);
   function c(w){
     var r=memo.get(w);if(r)return r;
-    var s=braceSplit(w),L,n,b;
+    var s=S&&S.has(w)?S.get(w):braceSplit(w),L,n,b;
     if(!s)r=[I,BigInt(w.length+1)];
     else if(s.big!==undefined){L=c(s.post);r=[BigInt(s.big)*L[0],BigInt(BRACEBYTES+1)]} /* too many already, or too long */
     else if(s.seq){L=c(s.post);n=BigInt(s.alts.length);b=0;s.alts.forEach(function(a){b+=a.length});r=[n*L[0],(BigInt(b)+n*BigInt(s.pre.length))*L[0]+n*L[1]]} /* its words have no braces of their own */
@@ -2005,8 +2005,8 @@ function seqOf(b,max,maxBytes){ /* bash's {x..y[..step]}: whole numbers (as wide
                                    there would be more than max of them, or more than maxBytes bytes */
   var m=/^(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?$/.exec(b),L=[],st;
   if(m){
-    var A=BigInt(m[1]),Z=BigInt(m[2]),S=BigInt(m[3]||1),T=BigInt('9223372036854775807'),O=BigInt(0),wd=/^-?0\d/.test(m[1])||/^-?0\d/.test(m[2])?Math.max(m[1].length,m[2].length):0;
-    if(A>T||A<-T-BigInt(1)||Z>T||Z<-T-BigInt(1)||S>T||S<-T-BigInt(1))return null;
+    var A=BigInt(m[1]),Z=BigInt(m[2]),S=BigInt(m[3]||1),O=BigInt(0),wd=/^-?0\d/.test(m[1])||/^-?0\d/.test(m[2])?Math.max(m[1].length,m[2].length):0;
+    if([A,Z,S].some(function(x){return x>I64||x<-I64-BigInt(1)}))return null; /* past 64 bits */
     if(S<O)S=-S;if(S===O)S=BigInt(1);
     var steps=(A<=Z?Z-A:A-Z)/S;
     if(steps>BigInt(2147483644))return null;
@@ -3083,7 +3083,8 @@ function dashSyn(m){ /* a syntax error as dash says it: Syntax error: "fi" unexp
   return 'Syntax error: '+m.replace(/^syntax error:? ?/i,'');
 }
 function synMsgs(e){return e.cond||[syntaxError(e.syntax,e.redir,e.paren)]} /* what a syntax error says */
-function bracesOr(s){try{return braces(s)}catch(e){if(!e||!e.cshBrace)throw e;typeLine(e.msg||'Missing }.','err');return null}} /* braces, or null once csh has said Missing } (or Arguments too long.) */
+function cshBraceSay(e){typeLine(e.msg||'Missing }.','err')} /* csh's word for braces it cannot expand */
+function bracesOr(s){try{return braces(s)}catch(e){if(!e||!e.cshBrace)throw e;cshBraceSay(e);return null}} /* braces, or null once csh has said Missing } (or Arguments too long.) */
 function misread(seg){ /* (a) b &: the shell reads the whole line before it forks, so a syntax error is said and no job starts */
   if(/`|\$\(/.test(seg))return false; /* what is substituted is read when the job runs */
   try{parseList(seg)}catch(e){if(e&&e.syntax){synMsgs(e).forEach(synSay);return true}}
@@ -3096,7 +3097,7 @@ function parsed(seg){ /* parseList, or null once it has said what was wrong */
     else if(e===NOMATCH)typeLine((B43&&CSHBI.test(firstWord(seg))?firstWord(seg)+': ':'')+'No match.','err'); /* 4.3BSD: a builtin globs its own words (bferr, after its name); a program's are globbed before it runs (error) */
     else if(e&&e.arith!==undefined)arithBad(e);
     else if(e&&e.syntax)synMsgs(e).forEach(synSay);
-    else if(e&&e.cshBrace)typeLine(e.msg||'Missing }.','err');
+    else if(e&&e.cshBrace)cshBraceSay(e);
     else throw e;
     if(B43&&SS.CSH){SS.STATUS=1;PH.loop('abort')} /* 4.3BSD csh: error() ends the whole line, not just this command */
     return null;

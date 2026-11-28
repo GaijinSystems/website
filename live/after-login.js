@@ -19,9 +19,9 @@ Phosphor.setup(function(P){
     theirs=true;off(); /* theirs from now on: no need to watch */
     if(i>0&&kb.value.toLowerCase()===C.slice(0,i))typed(''); /* not "ma" left in their line */
   }
-  document.addEventListener('keydown',touched,true);
-  ['input','paste'].forEach(function(t){kb.addEventListener(t,touched,true)});
-  function off(){document.removeEventListener('keydown',touched,true);['input','paste'].forEach(function(t){kb.removeEventListener(t,touched,true)})} /* nothing to type: no need to watch */
+  function watch(on){var m=on?'addEventListener':'removeEventListener';document[m]('keydown',touched,true);['input','paste'].forEach(function(t){kb[m](t,touched,true)})}
+  function off(){watch(false)} /* nothing to type: no need to watch */
+  watch(true);
   function up(){return !theirs&&idle()&&out.lastElementChild===line} /* still that first prompt, untouched */
   function key(){
     if(!up()||kb.value.toLowerCase()!==C.slice(0,i))return;

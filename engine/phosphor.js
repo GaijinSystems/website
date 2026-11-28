@@ -19,6 +19,7 @@
 'use strict';
 
 var HAS=Object.prototype.hasOwnProperty,PFX='phosphor-9/'; /* PFX: what every key the terminal keeps in this browser starts with */
+var ASKED=(new URLSearchParams(location.search).get('machine')||'').toLowerCase(); /* the machine ?machine= names, if any */
 function has(o,k){return HAS.call(o,k)}
 var LOGIN_NAME=/^[a-z][a-z0-9_]{0,7}$/i;
 function lineOf(l){return Array.isArray(l)?l:[l,'']} /* a line is a string or [text,class,options] */
@@ -416,8 +417,7 @@ function pickMachine(){
   if(v&&want.indexOf(def)<0)want.push(def); /* the site's own machine is always on the line */
   PH.offered=want.sort(byYear);
   PH.allowed=v?PH.offered:all; /* unset: ?machine= may pick any machine at all */
-  var asked=(new URLSearchParams(location.search).get('machine')||'').toLowerCase();
-  PH.machine=PH.allowed.indexOf(asked)>=0?asked:def;
+  PH.machine=PH.allowed.indexOf(ASKED)>=0?ASKED:def;
   return PH.machine;
 }
 function probeLive(then){ /* live/live.js: the site's own machine, if it has one. Not there: nothing to say */
@@ -431,8 +431,7 @@ function probeLive(then){ /* live/live.js: the site's own machine, if it has one
     clearTimeout(wait);el.onload=el.onerror=null;
     var ok=!!(e&&e.type==='load'),live=firstWith('live');
     if(over){ /* the boot has started without it */
-      var asked=(new URLSearchParams(location.search).get('machine')||'').toLowerCase();
-      if(ok&&live&&PH.machine!==live&&!(asked&&asked===PH.machine)&&!flag()){flag(true);location.reload()}
+      if(ok&&live&&PH.machine!==live&&!(ASKED&&ASKED===PH.machine)&&!flag()){flag(true);location.reload()}
       return;
     }
     flag(false);
@@ -504,7 +503,7 @@ var PROFILE=(function(){
     else if(k==='sound')P.sound=yes(v);
     else if(k==='uppercase')P.upper=yes(v);
     else if(k==='persist')P.persist=yes(v);             /* no: the visitor's file changes go at a reload, as a reboot */
-    else if(k==='destroy')P.destroy=yes(v);             /* yes: root may wreck the system as on the real one (rm -r /, a write onto the disk, a new file system), and it then fails to start until reinstalled */
+    else if(k==='destroy')P.destroy=yes(v);             /* yes: root may wreck the system as on the real one (rm -r /, a write onto the disk, a new file system), and it then fails to start until SET-UP's reset */
     else if(k==='teletype')P.teletype=yes(v);           /* a Teletype Model 33 instead of the glass, where the machine has one (V7) */
     else if(k==='effects'){var fx=v.toLowerCase();if(/^(auto|full|lite)$/.test(fx))P.effects=fx;else P.problems.push('effects: auto, full or lite')}
     else if(k==='protected')P.protected=P.protected.concat(paths(v));
@@ -1665,11 +1664,10 @@ function norm(p){ /* absolute path; handles ~, . and .. */
     p=(typeof dq==='string'?PROFILE.fold(dq):p.replace(/^[a-z]:/i,'')).replace(/\\/g,'/');
   }
   if(PROFILE.noUnix&&(p==='~'||p.slice(0,2)==='~/'))p=ST.home+p.slice(1); /* the Unix shells work ~ out themselves, where they had it */
-  var s=p.charAt(0)==='/'?[]:parts(ST.cwd);
-  parts(p).forEach(function(x){if(x==='..')s.pop();else if(x!=='.')s.push(x)});
-  return '/'+s.join('/');
+  return dots(p.charAt(0)==='/'?[]:parts(ST.cwd),p);
 }
-function pathOf(n){var s=[];while(n!==ROOT){s.unshift(n.name);n=n.parent}return '/'+s.join('/')}
+function dots(s,p){parts(p).forEach(function(x){if(x==='..')s.pop();else if(x!=='.')s.push(x)});return '/'+s.join('/')} /* p's names onto s, with . and .. worked out */
+function pathOf(n){var s=[];while(n!==ROOT){s.unshift(n.name);n=n.parent}return '/'+s.join('/')} /* a node in the tree; ownPath for one that may have been taken out of it */
 function find(p,exact,locks,nofollow,hops){ /* node or null; nobody gets through a locked folder, nor one whose mode keeps them from searching it.
                            exact (for building the tree): locks ignored, unless locks. A name is only that name: cat photo01 does not
                            find photo01.pic (the machines with default extensions, DOS, CP/M, VMS, TOPS-20, add them themselves). A symbolic link on the way is
@@ -2269,7 +2267,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
    root. The machine says what happens (its hooks below); what the engine keeps is a word of its own in this browser, next
    to the visitor's files (state, mark), which the machine reads at the next start. Until it is put right the machine does
    not come up: boot(), when it says so, takes the start over and the engine shows no login. Clearing the browser's data for
-   the site, or the machine's own recovery (reinstall), brings it back as it came: the site's files there, the visitor's gone.
+   the site, or SET-UP's reset, brings it back as it came: the site's files there, the visitor's gone.
    Hooks a machine sets in its setup, all optional:
      boot()         at each start, after the terminal's self-test: true when the machine has taken the start over
      fails()        true when boot() will take the next start over, asked before it (a start program then has none); no side effects
@@ -2279,7 +2277,7 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
                     true when the machine has used it, and nothing else then sees it
      mounts         the folders other file systems are mounted on: rm -r takes what is in them, but not the folder
      virtual        those of them whose file system is the kernel's own (/proc): rm -r takes nothing there
-   and what it may call: state(), mark(o), wipe(keep), waitKey(ms), bootLines(pick), resume(pick), reinstall(). */
+   and what it may call: state(), mark(o), wipe(keep), waitKey(ms), bootLines(pick), resume(pick). */
 var WKEY=null,WRECKED=false; /* where the word is kept: the files' key with damage in place of files. WRECKED: the machine has the start, and nothing it does changes the files, so none are kept (the browser's data cleared meanwhile stays cleared) */
 PH.wreck={on:!!PROFILE.destroy,boot:null,fails:null,disk:null,lost:null,ctrl:null,mounts:[],virtual:[],
   state:function(){ /* what the machine has kept of its damage, or null */
@@ -2302,13 +2300,7 @@ PH.wreck={on:!!PROFILE.destroy,boot:null,fails:null,disk:null,lost:null,ctrl:nul
     });
   },
   bootLines:function(pick){bootLines(pick)}, /* the boot section's lines: pick(text) false leaves one out, null stops there */
-  resume:function(pick){WRECKED=false;bootLines(pick);afterBoot()}, /* the machine has come up after all: the rest of its boot lines (pick), the login and the shell */
-  reinstall:function(){ /* installed afresh: the damage and the visitor's files forgotten, and the machine started again */
-    KEEP=false;
-    if(WKEY)PH.save(WKEY,null);
-    PH.save(FKEY,null);
-    location.reload();
-  }};
+  resume:function(pick){WRECKED=false;bootLines(pick);afterBoot()}, /* the machine has come up after all: the rest of its boot lines (pick), the login and the shell */};
 if(PH.saved('fill'))document.documentElement.classList.add('fill');
 TELE.on=TELE.ok&&PH.saved('teletype')===true;
 var fxSaved=PH.saved('effects');FX.mode=/^(auto|full|lite)$/.test(fxSaved)?fxSaved:PROFILE.effects;fxApply();
@@ -2357,7 +2349,7 @@ PH.hooks.forEach(function(fn){
 });
 SS.ENV0=Object.assign(Object.create(null),ENV); /* the environment a login starts with */
 put(ST.home,'d',{owner:OWNER});
-function siteAt(p){var s=[];parts(home(p)).forEach(function(x){if(x==='..')s.pop();else if(x!=='.')s.push(x)});return '/'+s.join('/')} /* a site's == file: == or == dir: == name, its . and .. worked out (from the home) */
+function siteAt(p){return dots([],home(p))} /* a site's == file: == or == dir: == name, its . and .. worked out (from the home) */
 PROFILE.dirs.forEach(function(d){put(siteAt(d),'d')});
 PROFILE.files.forEach(function(f){put(siteAt(f.name),'f',{body:f.body})});
 PROFILE.protected.forEach(function(p){
@@ -2416,7 +2408,7 @@ if(OWNED&&OWNER!==ST.user)(function(){
    whose text is made as it is read still makes it). Each machine keeps at most what budget() allows, so the others and
    the games still have room: what does not fit is left out, largest first, and the disk is said to be full once for it. */
 if(ATTRS)walkTree(ROOT,'',function(n,p,k,d){if(n.type==='d')return n!==d?p:null;if(!n.dev)n.ro=true;return null}); /* every file on the disk is read-only (ATTRIB +R) */
-var FKEY=(PH.machine||'terminal')+'/files'+KSUF,
+var FKEY=MID+'/files'+KSUF,
   ROOM=5242880,SPARE=1048576,MOST=2097152,LEAST=393216, /* in characters, keys and values: ROOM, what a site has in localStorage (Chromium's
     5 MiB of characters, measured; where a browser gives less, the save that fails shows it); SPARE, what is always left of it for the settings, the games and the other
     machines; MOST, what one machine's files may take (a file of a megabyte and more fits); LEAST, what they may take whatever the rest

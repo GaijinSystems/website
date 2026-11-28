@@ -6,7 +6,7 @@
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
 (function(P){
 'use strict';
-var ST=P.v7store,AKEY=ST.AKEY,mine=ST.ours,bytesOf=ST.bytesOf,walk=ST.files,MEM=Object.create(null),BUNDLE=null,LOADING=null,EXIT=null;
+var ST=P.v7store,AKEY=ST.AKEY,isKey=ST.isKey,mine=ST.ours,bytesOf=ST.bytesOf,walk=ST.files,MEM=Object.create(null),BUNDLE=null,LOADING=null,EXIT=null;
 var SYSMSG=['','Hangup','','Quit','Illegal instruction','Trace/BPT trap','IOT trap','EMT trap','Floating exception','Killed','Bus error',
   'Memory fault','Bad system call','','Alarm call','Terminated','Signal 16']; /* sh's msg.c: what it says of a death by each signal */
 
@@ -23,9 +23,12 @@ function unpack(){ /* the binaries, from v7bin.js's gzip'd blob */
 function bundled(path){var e=BUNDLE&&P.v7bin.files[path];return e?BUNDLE.subarray(e[0],e[0]+e[1]):null}
 
 /* ---------- the file system, as the kernel sees it ---------- */
-function uidOf(name){var p=P.pwnam(name);return p?+p[2]||0:name==='root'?0:name==='bin'?3:9} /* getpwnam(3) and getpwuid(3) on /etc/passwd as it is now */
-function gidOf(name){var p=P.pwnam(name);return p?+p[3]||0:name==='bin'?3:1}
-function nameOf(uid){var r=P.colonRows('/etc/passwd').filter(function(r){return (+r[2]||0)===uid})[0];return r?r[0]:String(uid)}
+var PWR=null; /* /etc/passwd's rows as it is now: read once for a burst of calls (a listing stats every entry), and again after it */
+function pw(){if(!PWR){PWR=P.colonRows('/etc/passwd');queueMicrotask(function(){PWR=null})}return PWR}
+function pwnam(name){return pw().filter(function(r){return r[0]===name})[0]||null}
+function uidOf(name){var p=pwnam(name);return p?+p[2]||0:name==='root'?0:name==='bin'?3:9} /* getpwnam(3) and getpwuid(3) on /etc/passwd as it is now */
+function gidOf(name){var p=pwnam(name);return p?+p[3]||0:name==='bin'?3:1}
+function nameOf(uid){var r=pw().filter(function(r){return (+r[2]||0)===uid})[0];return r?r[0]:String(uid)}
 function root(){return !!(P.isRoot&&P.isRoot())}
 function stored(n){ /* the bytes of a binary made here */
   if(MEM[n.store])return MEM[n.store];
@@ -123,10 +126,8 @@ function store(n,b){ /* the file now holds b */
     if(!tmp)tidy();
     return;
   }
-  if(typeof n.store==='string'&&n.store.indexOf(AKEY)===0){delete n.store;n.bin=false;delete n.prog}
-  var s=strOf(b),L=s.split('\n');
-  if(L[L.length-1]==='')L.pop();else L.open=true;
-  if(!L.length)L.open=false;
+  if(isKey(n.store)){delete n.store;n.bin=false;delete n.prog}
+  var L=P.lines(strOf(b));
   var mode=n.mode;
   if(!(there&&P.writeFile(path,L,false))){n.body=L;n.size=0;delete n.raw}
   n.mode=mode;
@@ -135,8 +136,8 @@ function store(n,b){ /* the file now holds b */
 function tidy(){ /* binaries no file holds any more are not kept */
   var used=Object.create(null),list=P.saved(AKEY+'list'),done=Object.create(null),keep=[];
   if(!Array.isArray(list))list=[];
-  list=list.filter(function(k){return typeof k==='string'&&k.indexOf(AKEY)===0&&k!==AKEY+'list'}); /* only our own keys: a list changed in storage deletes nothing else */
-  walk(function(n){if(typeof n.store==='string'&&n.store.indexOf(AKEY)===0)used[n.store]=1});
+  list=list.filter(function(k){return isKey(k)&&k!==AKEY+'list'}); /* only our own keys: a list changed in storage deletes nothing else */
+  walk(function(n){if(isKey(n.store))used[n.store]=1});
   list.concat(Object.keys(used)).forEach(function(k){if(done[k])return;done[k]=1;if(used[k])keep.push(k);else{P.save(k,null);delete MEM[k]}});
   P.save(AKEY+'list',keep);
 }

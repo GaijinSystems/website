@@ -37,7 +37,8 @@ P.later(CC,{names:['a.out'],hidden:true,noHelpFlag:true});
    files are back, each is marked as a program for the shell, and its bytes put back for cat and od. cp copies one as V7's cp
    does, with the mode of the file it copies (less the umask) */
 var AKEY='v7-aout/';
-function ours(n){return n&&n.type==='f'&&typeof n.store==='string'&&n.store.indexOf(AKEY)===0&&n.body==null}
+function isKey(k){return typeof k==='string'&&k.indexOf(AKEY)===0} /* a key this machine's binaries are kept under */
+function ours(n){return n&&n.type==='f'&&isKey(n.store)&&n.body==null}
 function bytesOf(s){var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b}
 function files(f){ /* f(n) for each file in the tree: each folder once, 40 deep at most */
   var seen=new Set();
@@ -46,7 +47,7 @@ function files(f){ /* f(n) for each file in the tree: each folder once, 40 deep 
     Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'&&n.kids&&n!==d)walk(n,depth+1);else if(n.type==='f')f(n)});
   })(P.root,0);
 }
-P.v7store={AKEY:AKEY,ours:ours,bytesOf:bytesOf,files:files}; /* for aout.js */
+P.v7store={AKEY:AKEY,isKey:isKey,ours:ours,bytesOf:bytesOf,files:files}; /* for aout.js */
 function mark(){files(function(n){if(ours(n)){n.prog='a.out';if(typeof n.raw!=='string'){var s=P.saved(n.store);if(typeof s==='string')n.raw=atob(s)}}})}
 /* SET-UP's FILES key (engine/export.js) asks here for a file's bytes: a binary of ours is what aout.js keeps, or, after a reload and
    before any program has run (aout.js not loaded yet), what the browser keeps; undefined for any other file, which it reads itself */
