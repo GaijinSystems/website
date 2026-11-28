@@ -1673,7 +1673,7 @@ function shRun(a,raw){
 /* the shell's own: read, shift, break, continue and : */
 function builtin(names,run){P.command({names:names,noHelpFlag:true,run:run})}
 builtin([':'],function(){P.status(0)});
-P.command({names:['getopts'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){P.getopts(words)}}); /* bash's and dash's getopts (the engine's); IRIX's System V sh has its own, V7's and 4.3BSD's sh none */
+P.command({names:['getopts'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){P.getopts(words)}}); /* bash's and dash's getopts (the shell's); IRIX's System V sh has its own, V7's and 4.3BSD's sh none */
 /* bash's and dash's eval: its arguments, joined with spaces, read and run by this shell as a line of its own; with none, or only
    empty ones, status 0 (eval.def, dash's evalcmd) */
 P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){

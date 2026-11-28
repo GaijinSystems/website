@@ -451,7 +451,7 @@ function start(){
 function build(){
 var CAT=PH.machine&&PH.catalog[PH.machine]; /* the machine's catalog entry; none when the page lists its machine's files itself */
 /* SS: what the terminal and the shell both read and change, kept in one object so that each side reaches it the same way.
-   Each is given its first value where it was declared before, with what it is. By group:
+   Each is given its first value where it is declared, with what it is. By group:
      glass    bufNode MODE OPEN READ KEYS promptFn TTYH hist hi ASIDE
      pipes    SINK STDIN ERRSINK STATUS PREV
      jobs and signals   GEN inner FGP CURRENT ARGV0 SIGLIVE SHINT SHNL FGN INWAIT DPEND FGJOB
@@ -606,7 +606,7 @@ var PROFILE=(function(){
   if(!P.welcome)P.welcome=[up('welcome to '+P.name.toLowerCase()+'.'),[up("the terminal's own controls are under set-up."),'dim']];
   return P;
 })();
-SS.CSH=!!PROFILE.csh; /* the shell's grammar is csh's: the machine's shell, but for 4.3BSD's /bin/sh while it runs (bourne()) */
+SS.CSH=!!PROFILE.csh; /* the shell's grammar is csh's: the machine's shell, but for 4.3BSD's /bin/sh while it runs (the shell's bourne()) */
 PROFILE.v7=!PROFILE.bash&&!PROFILE.csh&&!PROFILE.noUnix&&!PROFILE.dos;
 var V7M=PROFILE.v7; /* Version 7: its sh (and nothing else) is the shell; what only V7's sh and tools do is gated on it */
 PROFILE.bsd43=!!(PROFILE.csh&&PROFILE.perror); /* 4.3BSD: csh, with Berkeley's perror wording; what only its csh and tools do is gated on it */
@@ -616,7 +616,7 @@ var IRX=PROFILE.irix;
 PROFILE.tty=PROFILE.tty||(IRX?'ttyd2':PROFILE.csh?'tty02':'tty0'); /* IRIX: serial port 2 is ttyd2; 4.3BSD's tty02; V7's tty0 */
 var V7={umask:2,ro:Object.create(null),trap:[], /* V7's sh: the umask login.c set (umask(02)), its readonly names, its traps by signal number */
   fresh:function(){this.ro=Object.create(null);this.trap=[]}}; /* a new sh: none of its parent's readonly names or traps */
-SS.DASH=false;SS.DLN0=0;SS.DSKIP=0;SS.DAT=0; /* Debian's /bin/sh is dash 0.5.12: while one runs (bourne()), POSIX grammar and dash's messages. DLN0, DSKIP: where the
+SS.DASH=false;SS.DLN0=0;SS.DSKIP=0;SS.DAT=0; /* Debian's /bin/sh is dash 0.5.12: while one runs (the shell's bourne()), POSIX grammar and dash's messages. DLN0, DSKIP: where the
                                         lines the one at the terminal has read start, and how many of them were syntax errors, which it does not count; DAT: the
                                         line of the command running, in a compound command typed at its prompt */
 
@@ -671,7 +671,7 @@ var badge=$('.badge');if(badge)badge.textContent=PROFILE.badge;
 /* Output runs through one queue, in order. A step's own queue() calls run inside that step, before
    the next step, so a stage of a pipeline finishes all its output before the next stage starts.
    Ctrl-C bumps GEN: steps queued before it are skipped, unless they must always run (prompts). */
-SS.GEN=0;SS.inner=null;SS.FGP=null;var wakers=[];SS.ASIDE=null; /* ASIDE: the aside() a step belongs to, or null for the one queue. FGP: the foreground pipeline ^Z can stop (fgProc) */
+SS.GEN=0;SS.inner=null;SS.FGP=null;var wakers=[];SS.ASIDE=null; /* ASIDE: the aside() a step belongs to, or null for the one queue. FGP: the foreground pipeline ^Z can stop (the shell's fgProc) */
 function owner(){return SS.ASIDE&&SS.ASIDE.job||SS.inner&&SS.inner.proc} /* the job a step is part of, or the foreground pipeline ^Z can stop */
 function jobOf(x){return x&&(x.resume?x:x.job)} /* a job, or a foreground pipeline's job */
 function wakeList(){var o=owner();return o?o.wakers:wakers} /* a background job's waits are its own: ^C does not end them */
@@ -685,8 +685,8 @@ function sleep(ms){var own=owner()||null;if(ms>0&&SH.pipeWait())return Promise.r
 })}
 var TTY={}; /* thrown by what wants the terminal (a read, the full screen) in a background job: the job stops there */
 function queue(fn,always){
-  var g=SS.GEN,side=SS.ASIDE,pr=SS.inner&&SS.inner.proc||null,ks=SS.inner&&SS.inner.ks||null,pc=SS.inner&&SS.inner.pc||null,oops=function(e){console.error(e)},step=function(){ /* pc: the pipeline stage it is part of (pipeNext) */
-    var job=side&&side.job||pr&&pr.job||null,sd=side||job&&job.side||null; /* pr: the foreground pipeline it is part of, which a ^Z makes a job (fgProc) */
+  var g=SS.GEN,side=SS.ASIDE,pr=SS.inner&&SS.inner.proc||null,ks=SS.inner&&SS.inner.ks||null,pc=SS.inner&&SS.inner.pc||null,oops=function(e){console.error(e)},step=function(){ /* pc: the pipeline stage it is part of (the shell's pipeNext) */
+    var job=side&&side.job||pr&&pr.job||null,sd=side||job&&job.side||null; /* pr: the foreground pipeline it is part of, which a ^Z makes a job (the shell's fgProc) */
     if(job?job.dead&&always!==2:g!==SS.GEN&&!always||side&&side.stopped&&!always)return; /* a job goes on after ^C, until it is killed; then none of its steps run but a redirection's write */
     if(ks&&!always&&ksDead(ks))return; /* ks: the command of the line it belongs to, which a ^C may have ended alone (ksOpen) */
     if(job&&job.state==='Stopped')return SH.stopWait(job).then(step); /* kill -STOP: its next step waits for fg, bg or kill -CONT */
@@ -710,7 +710,7 @@ function queue(fn,always){
    EXEC after an attention): what it types goes in above the line being typed in, which stays as it is; with no read
    up it types as usual. ^C stops it as it stops everything; stop() stops it, the line it is typing finishes;
    end() is a promise of when it is done; live() says it has not stopped or finished */
-function aside(fn,job){ /* job: a background job's own queue (see startJob) */
+function aside(fn,job){ /* job: a background job's own queue (see the shell's startJob) */
   var h={p:Promise.resolve(),stopped:false,gen:SS.GEN,over:false,job:job||null,
     stop:function(){h.stopped=true;return h.p},end:function(){return h.p},
     live:function(){return !h.stopped&&!h.over&&h.gen===SS.GEN}};
@@ -1600,7 +1600,7 @@ function mk(type,name,o){
 var NSEQ=0,BOOTSEQ=Infinity; /* each name made or removed counts one; BOOTSEQ: the count once the machine's own files are made */
 var ROOT=mk('d','',{owner:'root',date:SD});ROOT.parent=ROOT;
 function parts(p){return p.split('/').filter(Boolean)}
-SS.HASLATER=false; /* some file's text comes with a program that loads only when first run (laterText) */
+SS.HASLATER=false; /* some file's text comes with a program that loads only when first run (the shell's laterText) */
 function put(abs,type,o){ /* create a node, making any missing parent folders */
   var s=parts(PROFILE.fold(abs)),n=ROOT,i,k;
   if(o&&o.later)SS.HASLATER=true;
@@ -1963,28 +1963,23 @@ function page(names,what,syn,desc,bugs,sec){
   names.forEach(function(n){MAN[n]=p});
   return p;
 }
-/* the terminal's own commands (terminal: true, with no program file) are listed apart on SET-UP's HELP page on the machines
-   that have man, and their manual pages say so. A word with a program file is the machine's. */
-var TERMSAYS='the terminal answers this, not the machine.',OWN=Object.create(null);
-function install(n,fn,noh,own){ /* later definitions of the same name win */
+function install(n,fn,noh){ /* later definitions of the same name win */
   CMDS[n]=fn;NOH[n]=noh;delete PATHS[n];
-  if(own)OWN[n]=true;else delete OWN[n];
   HELP=HELP.filter(function(h){return h[0]!==n});
 }
 /* The machine's own definitions go in first, then the site's (and any other file's), so a command of the site's wins
    over the machine's; in load order within each. */
-var MINE=CAT&&CAT.dir?CAT.dir+'/':null;
+var MINE=CAT&&CAT.dir?fileOf(CAT.dir,''):null;
 function machineDef(d){return !!MINE&&(d.from||'').indexOf(MINE)===0}
 PH.defs.filter(machineDef).concat(PH.defs.filter(function(d){return !machineDef(d)})).forEach(function(d){
   if(typeof d.enabled==='function'&&!d.enabled(PROFILE))return; /* e.g. about, only when there is an about section */
   var names=(d.names||[]).filter(function(n){return PROFILE.off.indexOf(n)<0});
   if(!names.length||typeof d.run!=='function')return;
-  var own=d.terminal&&!d.path;
-  names.forEach(function(n){install(n,d.run,typeof d.noHelpFlag==='function'?!!d.noHelpFlag(PROFILE):!!d.noHelpFlag,own)}); /* noHelpFlag(profile): where -h is the program's own option */
+  names.forEach(function(n){install(n,d.run,typeof d.noHelpFlag==='function'?!!d.noHelpFlag(PROFILE):!!d.noHelpFlag)}); /* noHelpFlag(profile): where -h is the program's own option */
   if(d.path)PATHS[names[0]]=d.path; /* where its program file shows up in the file tree */
   if(d.help&&!d.hidden)HELP.push([names[0],d.help]);
   var man=typeof d.man==='function'?d.man(PROFILE):d.man; /* a page may differ by machine: given the profile */
-  if(man)page(names,man.what||'',man.syn||names[0],own?(man.desc||[]).concat(['',TERMSAYS]):man.desc,man.bugs,man.sec);
+  if(man)page(names,man.what||'',man.syn||names[0],man.desc,man.bugs,man.sec);
 });
 /* A machine's text commands (== command: NAME == in its own files, such as sudo). They never take the name of a core
    command, and "commands: -name" removes them. The site's own == command: == sections are not typed at all: they are
@@ -2120,7 +2115,7 @@ function resetStore(all,settings){
 }
 var GONE=Symbol('HOME unset'),ENV=Object.assign(Object.create(null),{PATH:':/bin:/usr/bin',TERM:'p9',[GONE]:false}),CSHV=Object.create(null),CSHW=Object.create(null); /* CSHV: csh's own variables, from set */
 Object.assign(PH,{ /* what commands and machine hooks may use */
-  profile:PROFILE,st:ST,cmds:CMDS,man:MAN,paths:PATHS,help:function(){return HELP.slice()},coarse:coarse,tapHint:TAPHINT,own:function(n){return has(OWN,n)},
+  profile:PROFILE,st:ST,cmds:CMDS,man:MAN,paths:PATHS,help:function(){return HELP.slice()},coarse:coarse,tapHint:TAPHINT,own:function(){return false},
   hist:function(){return SS.hist.slice()},setHist:function(L){SS.hist=L.slice(-HMAX);SS.hi=SS.hist.length}, /* a shell's history -c, -d or -s */
   setPrompt:function(f){SS.promptFn=f},readKey:readKey,oops:oops,oopsW:oopsW,tryHelp:tryHelp,shvars:CSHV,shwords:CSHW,
   /* what a game keeps between visits, in this browser only; false or null when the browser refuses. Each key a machine
@@ -2162,12 +2157,11 @@ Object.assign(PH,{ /* what commands and machine hooks may use */
   },
   /* the terminal's own pages, as SET-UP shows them */
   helpLines:function(){
-    var H=HELP.slice(),man=has(CMDS,'man'),split=!PROFILE.noUnix; /* the other machines' help is all the terminal's */
+    var H=HELP.slice(),man=has(CMDS,'man');
     H.sort(function(a,b){return a[0].toLowerCase()<b[0].toLowerCase()?-1:1}); /* alphabetical */
     function rows(L){return suKeyRows(L,true)}
-    var own=H.filter(function(h){return split&&has(OWN,h[0])}),P6=suPages(); /* and the site's own pages, which are not typed */
-    return ['commands:'].concat(rows(H.filter(function(h){return own.indexOf(h)<0})),
-      own.length?['',"the terminal's, not the machine's:"]:[],rows(own),
+    var P6=suPages(); /* and the site's own pages, which are not typed */
+    return ['commands:'].concat(rows(H),
       man?['',['man name for details, or name '+(PROFILE.bash?'--help':'-h')+'.','dim']]:[],
       P6.length?['',"the site's own pages (f6"+(P6.length>1?', more for the next':'')+'):']:[],
       rows(P6.map(function(c){return [c.names[0],c.help]})));
@@ -3310,8 +3304,8 @@ function suPage(title,lines){ /* a page of text in the body: HELP, ABOUT, MAIL, 
 }
 function suConnect(){ /* f2: the machines on the line; the one chosen boots from cold */
   var B=suStart('connect','CONNECT','CONNECT');
-  var L=PH.connectList(),picks=[];
-  B.appendChild(suEl('div','line',L.some(function(x){return x.id})?'machines on the line:':'no machines to connect to.'));
+  var L=PH.connectList(),picks=[],any=L.some(function(x){return x.id});
+  B.appendChild(suEl('div','line',any?'machines on the line:':'no machines to connect to.'));
   L.forEach(function(x){
     if(!x.id){B.appendChild(suLine([String(x.text||''),'dim',x.href?{href:x.href}:{}],suCols()));return}
     var n=picks.length,b=suPickButton((x.current?'* ':'  ')+String(x.id).padEnd(8)+' '+(x.name||'')+(x.year?' ('+x.year+')':'')+(x.note?'  '+x.note:''),11,function(){SU.sel=n;suPicks();suGo(x)});
@@ -3321,7 +3315,7 @@ function suConnect(){ /* f2: the machines on the line; the one chosen boots from
   SU.picks=picks;
   SU.sel=Math.max(0,picks.findIndex(function(x){return x.current}));
   suPicks();suKeys();suHint();suFocus();
-  announce(picks.length?'Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.':'Connect. No machines to connect to.');
+  announce(any?'Connect. '+picks.map(function(x){return (x.current?'connected now: ':'')+(x.name||x.id)}).join(', ')+'. Up and down choose, Enter connects.':'Connect. No machines to connect to.');
 }
 function suPicks(){var B=SU.body.querySelectorAll('.su-pick');for(var i=0;i<B.length;i++)B[i].classList.toggle('sel',i===SU.sel)}
 function suChoose(title,items,done){ /* a machine's pick list: items {text, value, current, disabled}; one with no value is a line

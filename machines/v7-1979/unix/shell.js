@@ -180,7 +180,7 @@ P.command({names:['bg'],noHelpFlag:true,enabled:ctl,run:jc('bg')});
 P.command({names:['wait'],noHelpFlag:true,run:jc('wait')});
 P.command({names:['kill'],noHelpFlag:true,run:jc('kill')});
 
-/* the manual pages of the shell's own commands (read, shift, break, continue and : are in text.js, let in the engine), each in
+/* the manual pages of the shell's own commands (read, shift, break, continue and : are in text.js, let in shell.js), each in
    its shell's words: bash's help, V7's sh(1), 4.3BSD's csh(1). Only what the machine has, and on csh machines only csh's */
 var SHPAGES={
   bash:{
@@ -224,7 +224,7 @@ var SHPAGES={
 P.setup(function(){
   var pr=P.profile,L=pr.bash?SHPAGES.bash:pr.csh?SHPAGES.csh:pr.noUnix||pr.dos?null:SHPAGES.sh;
   if(L)Object.keys(L).forEach(function(k){
-    if(!(P.has(P.cmds,k)||k==='let'&&pr.bash)||P.has(P.man,k))return; /* bash's let is the engine's own, put in later */
+    if(!(P.has(P.cmds,k)||k==='let'&&pr.bash)||P.has(P.man,k))return; /* bash's let is the shell's own, put in later */
     var x=L[k];P.man[k]={names:k,what:x[0],syn:x[1]||k,desc:x[2].map(P.fill),bugs:[]};
   });
   if(P.has(P.cmds,'[')&&P.has(P.man,'test')&&!P.has(P.man,'['))P.man['[']=P.man.test; /* [ is test, by its other name */
