@@ -4,10 +4,11 @@
    presentation, the usual start); it is made at the first start from the == presentation == section of site/content.js
    (which says how it is written), all but the bottom line, which stays the section's. A wrecked machine (wreck.js) shows
    none either (the engine's doing, with wreck.js's fails()): its failing start comes straight away. Ctrl-C, Delete or Backspace (a Mac's delete key), or a phone's ^C key, leaves
-   it: a channel change's static for 0.15 s (none with reduced motion, a lighter one with effects: lite), then
+   it: a channel change's static for 0.15 s (none with reduced motion, a lighter one with the lite tube effects), then
    the guest is logged in at the shell's prompt, at the top left of a clear glass. It is the engine's start program
    (Phosphor.poweron); SET-UP's button is away while it is up, and holding the power button opens no reset menu. The power
-   button's restart (and the reset menu's) brings it back as a plain start: the channel change is only for leaving it. */
+   button's restart (and the reset menu's) reloads the page, so it comes up again, without the static: the channel change
+   is only for leaving it. */
 (function(Phosphor){
 var FILE=null,FOOT=[]; /* the guest's home's presentation, root's (set below, once the home is known); the section's bottom line */
 function mark(raw){ /* a section line's marks: | centred, _ the bottom line, either or both; and the rest */
@@ -30,7 +31,7 @@ Phosphor.setup(function(P){
 Phosphor.poweron(function(S){
   var P=Phosphor,f=FILE&&P.find(FILE,true,false,true),home=P.find(P.st.home,true);
   var body=f&&f.type==='f'&&f.owner==='root'&&!f.prot&&f.parent===home?P.text(f).slice(0,200):[]; /* root's own, there in the home (not a file the visitor
-     had there before, nor a link to one elsewhere), nothing locked, and a screenful or so at most */
+     had there before, nor a link to one elsewhere), nothing locked, and its first 200 lines at most */
   if(!body.some(function(l){return l.trim()})||new URLSearchParams(location.search).has('machine')||P.teletype())return false;
   var root=document.documentElement,out=document.getElementById('out'),term=document.getElementById('term'),L=items(),gone=false,ro=null,due=0,was='',LEAVE=/^(C-c|Delete|Backspace)$/;
   var ty={n:0,all:0,C:80,out:false}; /* the bottom line's typing: letters out, of all; the glass's columns; gone out */

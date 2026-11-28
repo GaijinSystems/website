@@ -6,7 +6,7 @@ function byYear(){return Object.keys(P.catalog).sort(function(x,y){return (P.cat
 function demoUrl(id){return 'https://'+DEMO+'/?machine='+encodeURIComponent(id)} /* the demo site, on that machine */
 P.command({names:['connect'],terminal:true,help:'plug into another machine',
   man:{what:'connect this terminal to another machine',syn:'connect [ name ]',desc:[
-    'with no name, lists the machines on the line and marks the one you are on. with a name, plugs the terminal into that machine, which boots from cold.',
+    'with no name, lists the machines on the line and marks the one you are on. with a name, plugs the terminal into that machine on the demo site, where it boots from cold.',
     'version 7 unix runs here. every machine, this one too, runs on the demo of phosphor-9, at '+DEMO+': connecting to one opens the demo on it, in this tab.']},
   run:function(a){
     var ids=byYear();

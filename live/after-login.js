@@ -21,6 +21,7 @@ Phosphor.setup(function(P){
   }
   document.addEventListener('keydown',touched,true);
   ['input','paste'].forEach(function(t){kb.addEventListener(t,touched,true)});
+  function off(){document.removeEventListener('keydown',touched,true);['input','paste'].forEach(function(t){kb.removeEventListener(t,touched,true)})} /* nothing to type: no need to watch */
   function up(){return !theirs&&idle()&&out.lastElementChild===line} /* still that first prompt, untouched */
   function key(){
     if(!up()||kb.value.toLowerCase()!==C.slice(0,i))return;
@@ -37,5 +38,5 @@ Phosphor.setup(function(P){
     if(!on||!/\?\s*$/.test(t)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
     setTimeout(function(){if(!theirs&&!kb.value&&idle())enter()},600);
   }
-  (function ready(){if(theirs||P.presented)return;if(held||!idle()){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
+  (function ready(){if(P.presented){off();return}if(theirs)return;if(held||!idle()){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
 });

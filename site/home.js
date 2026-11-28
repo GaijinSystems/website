@@ -1,4 +1,4 @@
-/* gaijin.systems: the home folder. Every == file: == and == dir: == below appears in ls.
+/* gaijin.systems: the home folder. Every == file: == and == dir: == below is a file or folder on the machine, in the visitor's home unless its path starts with /.
 
    Paths are relative to the visitor's home (/usr/guest on V7); folders are made as needed. A name starting
    with a dot is hidden: only ls -a shows it. A path starting with / goes

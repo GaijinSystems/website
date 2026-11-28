@@ -3,7 +3,7 @@
 
    This is the imaginary computer behind the glass: its self-test, its boot log.
    Anything here can be overridden from site/ (the site always wins over the machine).
-   Same text format as the site files; see README.md. Do not type a backtick or a dollar
+   Same text format as the site files; see PHOSPHOR-9's README.md. Do not type a backtick or a dollar
    sign followed by { between the two backticks below. */
 Phosphor.content(String.raw`
 

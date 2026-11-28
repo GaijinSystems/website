@@ -329,7 +329,7 @@ function setAlias(L,from,to,n){ /* a new alias replaces any with the same words.
 
 var STUBS=new WeakSet(); /* the definitions Phosphor.later made */
 var PH=window.Phosphor={
-  version:'1.0.0',
+  version:'2.0.1',
   upstream:'https://github.com/GaijinSystems/phosphor', /* default for the source command */
   texts:[],defs:[],hooks:[],seen:Object.create(null),catalog:Object.create(null),allowed:[],offered:[],machine:null,defaultMachine:null,early:[],
   content:function(s){var f=me();PH.texts.push({src:String(s),site:!f||/(^|\/)site\//.test(f)})}, /* settings and == sections == */
@@ -3388,7 +3388,7 @@ function suReset(){ /* the power button held: what to put back as it came */
   var B=SU.body;B.textContent='';B.scrollTop=0;
   var box=suEl('div','su-box');
   ['Reset to factory condition?','',
-   'This puts the machine back as it came: your files, its disks and any damage are erased. Fill, sound and effects are kept, unless you choose otherwise.',''
+   'This puts the machine back as it came: your files, its disks and any damage are erased. '+(TELE.ok?'Fill, sound, effects and the teletype are':'Fill, sound and effects are')+' kept, unless you choose otherwise.',''
   ].forEach(function(t){box.appendChild(suEl('div','line',t))});
   var O=[['This machine',false,false],['This machine and the settings',false,true],['All machines',true,false],['All machines and the settings',true,true],['Cancel']];
   SU.picks=O;

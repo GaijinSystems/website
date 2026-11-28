@@ -14,7 +14,7 @@ it is always {year} in here.
 # The presentation: what the page shows first, at each start and after the power button's restart (live/present.js;
 # not with ?machine= in the address, nor on the teletype, nor on a wrecked machine). At the first start its lines but the
 # bottom line become the file /usr/guest/presentation (root's), which is what the screen then shows: root may edit it or remove it
-# (removed or empty: no presentation). One line each; blank lines are kept; every line in the file is centred. A line that starts with
+# (removed or empty: no presentation). One line each; blank lines between lines are kept (leading and trailing ones go); every line in the file is centred. A line that starts with
 #   |      is centred on the glass (the file's lines are anyway)
 #   _      goes on the glass's bottom line (at the left; _ | centres it there); it stays here, not in the file
 # and after that it is a line as in any section (~ dims it, -> url makes it a link). A line {mail rows} (or | {mail rows})

@@ -2,12 +2,12 @@
    the ones here are not on this site: they run on the demo of PHOSPHOR-9, and connect opens it on them (live/connect.js).
    Their entries are the demo's (examples/machines.js in PHOSPHOR-9), for their names and years.
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE.
-   name and year: what the connect command calls it, and the year on its clock, here and
+   name and year: what connect (the command, and SET-UP's CONNECT) calls it, and the year on its clock, here and
    nowhere else ({year} in any text). Its "installed:" date must fall before that year starts,
    or on January 1, so the clock is never earlier than the machine; a machine of today takes the visitor's own
    year with new Date().getFullYear(). dir and files: what to
-   load, in order (.js and .css). The machine that runs is the site's own (live/live.js), else the one marked default:true,
-   else the oldest; "machines:" in site/config.js lists the ones connect offers.
+   load, in order (.js and .css); on this site none of them is loaded. The machine that runs is the site's own (live/live.js);
+   connect and SET-UP's CONNECT list every machine here (live/connect.js); "machines:" in site/config.js only limits ?machine=.
    saves:'own': a machine that keeps the visitor's files its own way (its disk, or its own home directory); the engine's
    file saves ("persist:" in site/config.js) leave it alone.
    teletype:true: a machine that can drive a Teletype Model 33 ("teletype: yes" in site/config.js); the others ignore that setting.
