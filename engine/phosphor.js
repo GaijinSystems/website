@@ -327,6 +327,7 @@ function setAlias(L,from,to,n){ /* a new alias replaces any with the same words.
   return L;
 }
 
+var STUBS=new WeakSet(); /* the definitions Phosphor.later made */
 var PH=window.Phosphor={
   version:'1.0.0',
   upstream:'https://github.com/GaijinSystems/phosphor', /* default for the source command */
@@ -348,7 +349,7 @@ var PH=window.Phosphor={
   later:function(files,def){ /* a program that is listed from the start and only loads when first run; files relative to the machine, site/... from the page */
     var d=Object.assign({},def);
     d.run=function(a,raw,w){PH.runLater(files,d,a,raw,w)};
-    d.run.later=true; /* a stub: what the files define replaces it, unless another definition of the name has since */
+    STUBS.add(d); /* a stub: what the files define replaces it, unless another definition of the name has since (its run may be wrapped) */
     PH.command(d);
   },
   stubs:function(names,say,o){names.forEach(function(n){PH.command(Object.assign({names:[n],run:function(){say(n)}},o))})}, /* programs that are there and won't run */
@@ -1961,7 +1962,7 @@ function longRow(name,n,grp){ /* grp: 4.3BSD's ls -g, the group after the owner 
 function row(l,v){var d=Math.max(2,20-l.length);return l+' \u0003'+'.'.repeat(d)+'\u0004 '+v} /* dot leader squeezes on narrow glass */
 
 /* ---------- commands: the machine's (Phosphor.command), text commands from the content ---------- */
-var CMDS=Object.create(null),PATHS={},NOH={},HELP=[],STUB=Object.create(null); /* STUB: the names whose definition is a Phosphor.later stub (a machine may wrap the entry itself) */
+var CMDS=Object.create(null),PATHS={},NOH={},HELP=[],STUB=Object.create(null); /* STUB: the names whose definition is a Phosphor.later stub (a machine may wrap the entry, or the definition's run) */
 var MAN=Object.create(null);
 function page(names,what,syn,desc,bugs,sec){
   var F=function(L){return (L||[]).map(function(l){return Array.isArray(l)?[PROFILE.fill(l[0])].concat(l.slice(1)):PROFILE.fill(l)})};
@@ -1969,9 +1970,9 @@ function page(names,what,syn,desc,bugs,sec){
   names.forEach(function(n){MAN[n]=p});
   return p;
 }
-function install(n,fn,noh){ /* later definitions of the same name win */
+function install(n,fn,noh,stub){ /* later definitions of the same name win */
   CMDS[n]=fn;NOH[n]=noh;delete PATHS[n];
-  if(fn.later)STUB[n]=true;else delete STUB[n];
+  if(stub)STUB[n]=true;else delete STUB[n];
   HELP=HELP.filter(function(h){return h[0]!==n});
 }
 /* The machine's own definitions go in first, then the site's (and any other file's), so a command of the site's wins
@@ -1982,7 +1983,7 @@ PH.defs.filter(machineDef).concat(PH.defs.filter(function(d){return !machineDef(
   if(typeof d.enabled==='function'&&!d.enabled(PROFILE))return; /* e.g. about, only when there is an about section */
   var names=(d.names||[]).filter(function(n){return PROFILE.off.indexOf(n)<0});
   if(!names.length||typeof d.run!=='function')return;
-  names.forEach(function(n){install(n,d.run,typeof d.noHelpFlag==='function'?!!d.noHelpFlag(PROFILE):!!d.noHelpFlag)}); /* noHelpFlag(profile): where -h is the program's own option */
+  names.forEach(function(n){install(n,d.run,typeof d.noHelpFlag==='function'?!!d.noHelpFlag(PROFILE):!!d.noHelpFlag,STUBS.has(d))}); /* noHelpFlag(profile): where -h is the program's own option */
   if(d.path)PATHS[names[0]]=d.path; /* where its program file shows up in the file tree */
   if(d.help&&!d.hidden)HELP.push([names[0],d.help]);
   var man=typeof d.man==='function'?d.man(PROFILE):d.man; /* a page may differ by machine: given the profile */
