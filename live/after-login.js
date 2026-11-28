@@ -1,8 +1,8 @@
 /* gaijin.systems: the letter, opened each time the page starts. Once the first prompt after the login is up, "mail" is typed at
    it a key at a time, as the login name is, and entered. If the visitor types anything first, or meanwhile, it is left to them,
    and what was typed of "mail" is taken back. Loaded by the V7 machine (live/live.js), after wreck.js: while a wrecked
-   system's start has the terminal (the boot program's ": " and the rest), it waits, and the first prompt is the shell's once
-   the system comes up after all. After the presentation (present.js), which has shown the projects already, it types nothing. */
+   system's start has the terminal (the boot program's ": " and the rest), it waits: the first prompt is the shell's only
+   if the system comes up (a kernel booted by hand at ": "); a wrecked one stays down until SET-UP's reset. After the presentation (present.js), which has shown the projects already, it types nothing. */
 Phosphor.setup(function(P){
   var C='mail',term=document.getElementById('term'),out=document.getElementById('out'),kb=document.getElementById('kb'),i=0,line=null,mine=false,theirs=false,held=false;
   var W=P.wreck,start=W.boot,resume=W.resume;
@@ -16,7 +16,7 @@ Phosphor.setup(function(P){
   function touched(e){ /* the visitor's own keys, wherever the page has them: not a bare Shift, Ctrl or Alt, nor a shortcut */
     if(mine||theirs)return;
     if(e.type==='keydown'&&(/^(Shift|Control|Alt|Meta|CapsLock|AltGraph)$/.test(e.key)||e.ctrlKey||e.metaKey))return;
-    theirs=true;
+    theirs=true;off(); /* theirs from now on: no need to watch */
     if(i>0&&kb.value.toLowerCase()===C.slice(0,i))typed(''); /* not "ma" left in their line */
   }
   document.addEventListener('keydown',touched,true);
@@ -36,7 +36,7 @@ Phosphor.setup(function(P){
     var on=idle(),t=tail();
     if(on&&/\$\s*$/.test(t))return; /* no letter: mail said so and the shell is back */
     if(!on||!/\?\s*$/.test(t)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
-    setTimeout(function(){if(!theirs&&!kb.value&&idle())enter()},600);
+    setTimeout(function(){if(!theirs&&!kb.value&&idle())enter();off()},600);
   }
   (function ready(){if(P.presented){off();return}if(theirs)return;if(held||!idle()){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
 });

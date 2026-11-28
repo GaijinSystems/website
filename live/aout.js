@@ -6,12 +6,11 @@
    Copyright (C) 2026 Gaijin Systems. GNU AGPL v3 or later; see LICENSE. */
 (function(P){
 'use strict';
-var AKEY='v7-aout/',MEM=Object.create(null),BUNDLE=null,LOADING=null,EXIT=null;
+var ST=P.v7store,AKEY=ST.AKEY,mine=ST.ours,bytesOf=ST.bytesOf,walk=ST.files,MEM=Object.create(null),BUNDLE=null,LOADING=null,EXIT=null;
 var SYSMSG=['','Hangup','','Quit','Illegal instruction','Trace/BPT trap','IOT trap','EMT trap','Floating exception','Killed','Bus error',
   'Memory fault','Bad system call','','Alarm call','Terminated','Signal 16']; /* sh's msg.c: what it says of a death by each signal */
 
 function clock(){return typeof performance!=='undefined'&&performance.now?performance.now():Date.now()} /* the time a run is measured by, which the date does not move */
-function bytesOf(s){var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b}
 function strOf(b){var s='';for(var i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return s}
 function unpack(){ /* the binaries, from v7bin.js's gzip'd blob */
   if(BUNDLE)return Promise.resolve(BUNDLE);
@@ -24,13 +23,10 @@ function unpack(){ /* the binaries, from v7bin.js's gzip'd blob */
 function bundled(path){var e=BUNDLE&&P.v7bin.files[path];return e?BUNDLE.subarray(e[0],e[0]+e[1]):null}
 
 /* ---------- the file system, as the kernel sees it ---------- */
-var PW=null;
-function passwd(){if(!PW){PW={};(P.colonRows('/etc/passwd')||[]).forEach(function(r){PW[r[0]]={uid:+r[2]||0,gid:+r[3]||0}})}return PW}
-function uidOf(name){var p=passwd()[name];return p?p.uid:name==='root'?0:name==='bin'?3:9}
-function gidOf(name){var p=passwd()[name];return p?p.gid:name==='bin'?3:1}
-function nameOf(uid){var pw=passwd();for(var k in pw)if(pw[k].uid===uid)return k;return String(uid)}
+function uidOf(name){var p=P.pwnam(name);return p?+p[2]||0:name==='root'?0:name==='bin'?3:9} /* getpwnam(3) and getpwuid(3) on /etc/passwd as it is now */
+function gidOf(name){var p=P.pwnam(name);return p?+p[3]||0:name==='bin'?3:1}
+function nameOf(uid){var r=P.colonRows('/etc/passwd').filter(function(r){return (+r[2]||0)===uid})[0];return r?r[0]:String(uid)}
 function root(){return !!(P.isRoot&&P.isRoot())}
-function mine(n){return n&&typeof n.store==='string'&&n.store.indexOf(AKEY)===0&&n.body==null}
 function stored(n){ /* the bytes of a binary made here */
   if(MEM[n.store])return MEM[n.store];
   var s=P.saved(n.store);
@@ -127,7 +123,7 @@ function store(n,b){ /* the file now holds b */
     if(!tmp)tidy();
     return;
   }
-  if(mine(n)||n.store&&n.store.indexOf(AKEY)===0){delete n.store;n.bin=false;delete n.prog}
+  if(typeof n.store==='string'&&n.store.indexOf(AKEY)===0){delete n.store;n.bin=false;delete n.prog}
   var s=strOf(b),L=s.split('\n');
   if(L[L.length-1]==='')L.pop();else L.open=true;
   if(!L.length)L.open=false;
@@ -137,18 +133,12 @@ function store(n,b){ /* the file now holds b */
   if(!tmp)tidy();
 }
 function tidy(){ /* binaries no file holds any more are not kept */
-  var used={},list=P.saved(AKEY+'list')||[];
-  walk(function(n){if(n.store&&n.store.indexOf(AKEY)===0)used[n.store]=1});
-  var keep=[];
-  list.concat(Object.keys(used)).forEach(function(k){if(keep.indexOf(k)>=0)return;if(used[k])keep.push(k);else{P.save(k,null);delete MEM[k]}});
+  var used=Object.create(null),list=P.saved(AKEY+'list'),done=Object.create(null),keep=[];
+  if(!Array.isArray(list))list=[];
+  list=list.filter(function(k){return typeof k==='string'&&k.indexOf(AKEY)===0&&k!==AKEY+'list'}); /* only our own keys: a list changed in storage deletes nothing else */
+  walk(function(n){if(typeof n.store==='string'&&n.store.indexOf(AKEY)===0)used[n.store]=1});
+  list.concat(Object.keys(used)).forEach(function(k){if(done[k])return;done[k]=1;if(used[k])keep.push(k);else{P.save(k,null);delete MEM[k]}});
   P.save(AKEY+'list',keep);
-}
-function walk(f){
-  var seen=new Set();
-  (function w(d,depth){
-    if(depth>40||seen.has(d))return;seen.add(d);
-    Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'&&n.kids&&n!==d)w(n,depth+1);else if(n.type==='f')f(n)});
-  })(P.root,0);
 }
 
 /* ---------- a run: the kernel, its processes, and the terminal ---------- */
@@ -192,7 +182,7 @@ function start(path,argv,done){ /* run the program at path with argv, as sh woul
   var q=K.newProc(null);r.top=q;
   q.uid=root()?0:uidOf(P.st.user);q.gid=root()?0:gidOf(P.st.user);q.cwd=P.st.cwd;q.umask=P.umask();
   if(G){q.fd[0]={pipe:G.pb,r:true,count:1};G.pb.readers++}
-  else q.fd[0]=S?{pipe:{buf:bytesOf(P.joined(S)),pos:0,len:bytesOf(P.joined(S)).length,readers:1,writers:0},r:true,count:1}:{tty:true,r:true,count:1};
+  else if(S){var sb=bytesOf(P.joined(S));q.fd[0]={pipe:{buf:sb,pos:0,len:sb.length,readers:1,writers:0},r:true,count:1}}else q.fd[0]={tty:true,r:true,count:1};
   var pb=nn&&mine(nn)?{buf:new Uint8Array(8192),pos:0,len:0,readers:0,writers:1}:null; /* the pipe into the next a.out */
   q.fd[1]=pb?{pipe:pb,w:true,count:1}:{tty:true,w:true,kind:'out',count:1};
   q.fd[2]={tty:true,w:true,kind:'err',count:1};

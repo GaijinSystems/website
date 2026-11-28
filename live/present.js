@@ -30,7 +30,7 @@ Phosphor.setup(function(P){
 });
 Phosphor.poweron(function(S){
   var P=Phosphor,f=FILE&&P.find(FILE,true,false,true),home=P.find(P.st.home,true);
-  var body=f&&f.type==='f'&&f.owner==='root'&&!f.prot&&f.parent===home?P.text(f).slice(0,200):[]; /* root's own, there in the home (not a file the visitor
+  var body=f&&f.type==='f'&&f.owner==='root'&&!f.prot&&f.parent===home?P.text(f).slice(0,200).map(function(l){return String(l).slice(0,512)}):[]; /* each line cut to what a glass could show: a huge one is not parsed */ /* root's own, there in the home (not a file the visitor
      had there before, nor a link to one elsewhere), nothing locked, and its first 200 lines at most */
   if(!body.some(function(l){return l.trim()})||new URLSearchParams(location.search).has('machine')||P.teletype())return false;
   var root=document.documentElement,out=document.getElementById('out'),term=document.getElementById('term'),L=items(),gone=false,ro=null,due=0,was='',LEAVE=/^(C-c|Delete|Backspace)$/;
@@ -83,7 +83,7 @@ Phosphor.poweron(function(S){
     var H=term.clientHeight-parseFloat(cs.paddingTop)-parseFloat(cs.paddingBottom); /* the glass's height for lines */
     var now=[C,H,lh,cw].join();if(now===was&&!force)return;was=now;
     out.textContent='';
-    var top=box('pr-top'),block=box('pr-block'),fill=box('pr-fill'),foot=box('pr-foot');
+    var top=box('pr-top'),block=box('pr-block');box('pr-fill');var foot=box('pr-foot'); /* the fill box only takes up the space between */
     L.forEach(function(it){(it.foot?foot:block).appendChild(line(it,C))});
     ty.C=C;
     var b=block.offsetHeight,f=foot.offsetHeight;

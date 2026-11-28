@@ -7,12 +7,11 @@
 function cmd(name,run){P.command({names:[name],path:'/bin',noHelpFlag:true,run:run})}
 function err(t){P.typeLine(t,'err')}
 function st(n){P.queue(function(){P.status(n)})}
-function rows(f){return P.colonRows(f)} /* /etc/passwd or /etc/group, a field list a line */
-function pwuid(n){return rows('/etc/passwd').filter(function(r){return +r[2]===n})[0]||null}
+function pwuid(n){return P.colonRows('/etc/passwd').filter(function(r){return +r[2]===n})[0]||null}
 function gidOf(n){if(n.group!==undefined)return n.group;var r=P.pwnam(n.owner);return r?+r[3]:0} /* its group: chgrp's, else its owner's */
 function myUid(){if(P.isRoot())return 0;var r=P.pwnam(P.st.user);return r?+r[2]:9}
 function child(words,then){P.sub(words.map(P.shQuote).join(' '),then)} /* a command run as a child process (fork and execvp) */
-function sinceLogin(){return P.st.user} /* getlogin(): who logged in on this terminal, whoever su has made them since */
+function opened(f){var n=P.unread(P.find(f));return n&&!n.prot?n:null} /* open(f, 0): the file, if it may be read */
 function runnable(w){ /* would execvp(2) find it: a path to a program or script, or a name along PATH or among the shell's own */
   if(w.indexOf('/')>=0){var n=P.find(w);return !!n&&P.execOk(n)}
   if(P.has(P.cmds,w))return true;
@@ -23,7 +22,7 @@ function runnable(w){ /* would execvp(2) find it: a path to a program or script,
    its lock /etc/ptmp already there (another passwd running), it says "Temporary file busy -- try again" and changes nothing ---------- */
 cmd('passwd',function(a){
   var uname=a[0];
-  if(!uname){uname=sinceLogin();P.typeLine('Changing password for '+uname)} /* getlogin(): the name logged in on this terminal */
+  if(!uname){uname=P.st.user;P.typeLine('Changing password for '+uname)} /* getlogin(): the name logged in on this terminal, whoever su has made them since */
   var pw=P.pwnam(uname),u=myUid();
   if(!pw||u!==0&&u!==+pw[2]){P.typeLine('Permission denied.');st(1);return}
   var insist=0;
@@ -55,9 +54,8 @@ cmd('passwd',function(a){
 
 /* ---------- mesg: mesg.c, on this terminal's /dev/tty0: write permission for others (0622) or none (0600); with no argument it says
    which, and its status is 1 for n ---------- */
-function myTty(){return P.find('/dev/tty0',true)}
 cmd('mesg',function(a){
-  var t=myTty(),m=t&&t.mode||'crw--w--w-';
+  var t=P.find('/dev/tty0',true),m=t&&t.mode||'crw--w--w-';
   if(!a.length){var y=m.charAt(8)==='w';err(y?'is y':'is n');P.status(y?0:1);return}
   var c=a[0].charAt(0);
   if(c==='y'){if(t)t.mode='crw--w--w-';P.status(0);return}
@@ -93,27 +91,34 @@ cmd('write',function(a){
 /* ---------- find: find.c. path-list, then predicate-list: -name -perm -type -links -user -group -size -inum -atime -mtime -ctime
    -newer -print -exec -ok, ! -o -a and ( ). Nothing is printed without -print; each folder is gone into in the order it holds its
    names; one it may not enter is passed over without a word ---------- */
-function gmatch(s,p){if(s.charAt(0)==='.'&&p.charAt(0)!=='.')return false;return amatch(s,0,p,0)}
-function amatch(s,i,p,j){ /* find.c amatch(): * ? [...] (with ranges and !), the rest itself */
+function gmatch(s,p){if(s.charAt(0)==='.'&&p.charAt(0)!=='.')return false;return amatch(s,p)}
+function amatch(s,p){ /* find.c amatch(): * ? [...] (with ranges), the rest itself. Every other one stands for one character, so going
+                         back to the last * tried (and letting it take one more) answers as going back over every one would, without
+                         *a*a*a*a*b taking ages on a long name */
+  var i=0,j=0,si=-1,sj=-1;
   for(;;){
-    var c=p.charAt(j);
-    if(j>=p.length)return i>=s.length;
-    if(c==='['){
-      if(i>=s.length)return false;
-      var k=false,lc=-1,cc,sc=s.charCodeAt(i),q=j+1,not=false;
-      for(;q<p.length;q++){
-        cc=p.charAt(q);
-        if(cc===']'){if(k!==not)return amatch(s,i+1,p,q+1);return false}
-        if(cc==='-'&&lc>=0&&q+1<p.length&&p.charAt(q+1)!==']'){var hi=p.charCodeAt(++q);if(lc<=sc&&sc<=hi)k=true;lc=-1;continue}
-        lc=p.charCodeAt(q);if(lc===sc)k=true;
-      }
-      return false;
-    }
-    if(c==='*'){for(var x=i;x<=s.length;x++)if(amatch(s,x,p,j+1))return true;return false}
-    if(i>=s.length)return false;
-    if(c!=='?'&&c!==s.charAt(i))return false;
-    i++;j++;
+    if(j<p.length){
+      if(p.charAt(j)==='*'){sj=++j;si=i;continue}
+      var n=aone(s,i,p,j);if(n>=0){i++;j=n;continue}
+    }else if(i>=s.length)return true;
+    if(sj<0||si>=s.length)return false;
+    i=++si;j=sj;
   }
+}
+function aone(s,i,p,j){ /* the one at p[j] against s[i]: where the pattern goes on if it matches, or -1 */
+  if(i>=s.length)return -1;
+  var c=p.charAt(j);
+  if(c==='['){
+    var k=false,lc=-1,cc,sc=s.charCodeAt(i);
+    for(var q=j+1;q<p.length;q++){
+      cc=p.charAt(q);
+      if(cc===']')return k?q+1:-1;
+      if(cc==='-'&&lc>=0&&q+1<p.length&&p.charAt(q+1)!==']'){var hi=p.charCodeAt(++q);if(lc<=sc&&sc<=hi)k=true;lc=-1;continue}
+      lc=p.charCodeAt(q);if(lc===sc)k=true;
+    }
+    return -1;
+  }
+  return c==='?'||c===s.charAt(i)?j+1:-1;
 }
 cmd('find',function(a,raw,words){
   var A=words.slice(1),Ai=0,rand=0,strikes=0,DAY=864e5,now=P.now();
@@ -212,8 +217,8 @@ cmd('diff',function(a,raw,words){
   var f1=fname(A[0],A[1]),f2=fname(A[1],f1);
   function lines(f,then){
     if(f==='-'){P.input([],function(L){then(L.open?L.slice(0,-1):L)});return}
-    var n=P.unread(P.find(f));
-    if(!n||n.prot||n.type==='d'){mesg('cannot open '+f);P.status(2);return}
+    var n=opened(f);
+    if(!n||n.type==='d'){mesg('cannot open '+f);P.status(2);return}
     var T=P.text(n);then(T.open?T.slice(0,-1):T);
   }
   lines(f1,function(L0){lines(f2,function(L1){var O=P.unixDiff(L0,L1,opt,bflag);P.say(O);P.status(O.length?1:0)})}); /* unix/unix.js */
@@ -225,7 +230,7 @@ cmd('cmp',function(a){
   if(/^-s/.test(A[0]||'')){lflg--;A.shift()}
   if(/^-l/.test(A[0]||'')){lflg++;A.shift()}
   if(A.length<2){P.typeLine('cmp: arg count');P.status(2);return}
-  function open(x){if(x==='-')return null;var n=P.unread(P.find(x));return n&&!n.prot?n:false}
+  function open(x){return x==='-'?null:opened(x)||false}
   var n1=open(A[0]);
   function bad(x){if(lflg)P.typeLine('cmp: cannot open '+x);P.status(2)}
   if(n1===false){bad(A[0]);return}
@@ -302,7 +307,7 @@ cmd('od',function(a){
     addr=v;
   }
   var file=A.length&&A[0].charAt(0)!=='+'?A.shift():null;
-  if(file!==null){var n=P.unread(P.find(file));if(!n||n.prot){P.typeLine('cannot open '+file);P.status(1);return}}
+  if(file!==null){var n=opened(file);if(!n){P.typeLine('cannot open '+file);P.status(1);return}}
   if(A.length)offset(A[0]);
   if(file!==null)dump(n.type==='d'?'':P.bytes(n));
   else P.input([],function(L){dump(P.joined(L))});
@@ -318,8 +323,8 @@ cmd('sum',function(a){
   }
   if(!a.length){P.input([],function(L){one(P.joined(L));P.say(O)});return}
   a.forEach(function(x){
-    var n=P.unread(P.find(x));
-    if(!n||n.prot){P.say(O);O=[];err("sum: Can't open "+x);bad+=10;return}
+    var n=opened(x);
+    if(!n){P.say(O);O=[];err("sum: Can't open "+x);bad+=10;return}
     one(n.type==='d'?'':P.bytes(n),x);
   });
   P.say(O);P.status(bad);

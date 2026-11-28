@@ -38,34 +38,32 @@ P.later(CC,{names:['a.out'],hidden:true,noHelpFlag:true});
    does, with the mode of the file it copies (less the umask) */
 var AKEY='v7-aout/';
 function ours(n){return n&&n.type==='f'&&typeof n.store==='string'&&n.store.indexOf(AKEY)===0&&n.body==null}
-function mark(){
+function bytesOf(s){var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b}
+function files(f){ /* f(n) for each file in the tree: each folder once, 40 deep at most */
   var seen=new Set();
   (function walk(d,depth){
     if(depth>40||seen.has(d))return;seen.add(d);
-    Object.keys(d.kids).forEach(function(k){
-      var n=d.kids[k];
-      if(n.type==='d'&&n.kids&&n!==d)walk(n,depth+1);
-      else if(ours(n)){n.prog='a.out';if(typeof n.raw!=='string'){var s=P.saved(n.store);if(typeof s==='string')n.raw=atob(s)}}
-    });
+    Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'&&n.kids&&n!==d)walk(n,depth+1);else if(n.type==='f')f(n)});
   })(P.root,0);
 }
+P.v7store={AKEY:AKEY,ours:ours,bytesOf:bytesOf,files:files}; /* for aout.js */
+function mark(){files(function(n){if(ours(n)){n.prog='a.out';if(typeof n.raw!=='string'){var s=P.saved(n.store);if(typeof s==='string')n.raw=atob(s)}}})}
 /* SET-UP's FILES key (engine/export.js) asks here for a file's bytes: a binary of ours is what aout.js keeps, or, after a reload and
    before any program has run (aout.js not loaded yet), what the browser keeps; undefined for any other file, which it reads itself */
 P.exportBytes=function(n){
   if(!n.bin||!ours(n))return undefined;
   if(P.v7aout)return P.v7aout.host.content(n);
-  var s=P.saved(n.store);if(typeof s!=='string')return null;
-  s=atob(s);var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b;
+  var s=P.saved(n.store);return typeof s==='string'?bytesOf(atob(s)):null;
 };
 P.setup(function(){
   setTimeout(mark,0);
   var cp=P.cmds.cp;
   if(cp)P.cmds.cp=function(a){
-    var src=a&&a.length===2?P.find(a[0],true):null,t0=a&&a.length===2?P.find(a[1],true):null;
-    if(t0&&t0.type==='d')t0=P.find(a[1]+'/'+a[0].split('/').pop(),true);
+    function target(){var t=P.find(a[1],true);return t&&t.type==='d'?P.find(a[1]+'/'+a[0].split('/').pop(),true):t} /* the file cp writes */
+    var two=a&&a.length===2,src=two?P.find(a[0],true):null,t0=two?target():null;
     var b0=t0&&t0.body,r=cp.apply(this,arguments);
     if(ours(src)){
-      var to=P.find(a[1],true);if(to&&to.type==='d')to=P.find(a[1]+'/'+a[0].split('/').pop(),true);
+      var to=target();
       if(to&&to!==src&&to.type==='f'&&(!t0||to.body!==b0)){ /* written: a copy that could not be made leaves the file as it was */
         to.body=null;to.bin=true;to.store=src.store;to.size=src.size;to.raw=src.raw;to.prog='a.out';
         if(!t0)to.mode=P.modeText(P.modeBits(P.modeOf(src))&~P.umask()&0o777);

@@ -33,7 +33,7 @@ function table(path){ /* name -> [id, group id] from /etc/passwd or /etc/group, 
   return T;
 }
 
-/* what there is to download: {items: [{path, n, type: 'f' | 'd' | 's' | 'h', bytes, link}], out: [paths left out]}, or null */
+/* what there is to download: {items: [{path, n, type: 'f' | 'd' | 's' | 'h', bytes, link, of}], out: [paths left out]}, or null; of: a hard link's file */
 function collect(){
   var L=PH.ownFiles&&PH.ownFiles();
   if(!L)return null;
@@ -44,10 +44,10 @@ function collect(){
     if(n.type==='d'){if(e[2])items.push({path:p,n:n,type:'d'});return} /* a folder of the system's that only changed comes with what is in it */
     if(n.type==='s'){items.push({path:p,n:n,type:'s',link:String(n.sym||'')});return}
     if(n.type!=='f'||n.dev)return; /* a device is the machine's, not a file to take away */
-    if(first.has(n)){items.push({path:p,n:n,type:'h',link:first.get(n)});return}
+    if(first.has(n)){var f=first.get(n);items.push({path:p,n:n,type:'h',link:f.path,of:f});return}
     var b=null;try{b=bytesOf(n)}catch(x){console.error(x)}
     if(!b){out.push(p);return}
-    first.set(n,p);items.push({path:p,n:n,type:'f',bytes:b});
+    var it={path:p,n:n,type:'f',bytes:b};first.set(n,it);items.push(it);
   });
   return {items:items,out:out};
 }
@@ -145,7 +145,7 @@ function filesKey(su,said){
     {text:'or one of them:'}
   ];
   F.forEach(function(x){
-    var b=x.type==='f'?x.bytes:C.items.filter(function(y){return y.path===x.link})[0].bytes;
+    var b=(x.type==='f'?x:x.of).bytes;
     items.push({text:x.path+'  '+plural(b.length,'byte'),value:x.path});
   });
   C.items.forEach(function(x){if(x.type==='s')items.push({text:x.path+' -> '+x.link+'  (in the tar file only)',value:x.path,disabled:true})});
@@ -172,8 +172,8 @@ function filesKey(su,said){
       if(t.out.length)msg=' '+plural(t.out.length,'name')+' too long for a tar file left out.';
       download(name,t.parts,'application/x-tar');
     }else{
-      var at=function(p){return now.items.filter(function(y){return y.path===p})[0]},x=at(v);
-      if(x&&x.type==='h')x=at(x.link);
+      var x=now.items.filter(function(y){return y.path===v})[0];
+      if(x&&x.type==='h')x=x.of;
       if(!x||!x.bytes){filesKey(su,'that file has gone.');return}
       name=baseName(v);
       download(name,[x.bytes],'application/octet-stream');
@@ -187,7 +187,6 @@ function filesKey(su,said){
    and this one never does */
 PH.setupKey({label:'FILES',help:'your own files on this machine, to download: all of them as one tar file, or one at a time',run:function(su){filesKey(su)}});
 PH.setup(function(P){
-  var c=P.catalog[P.machine];
-  if(P.profile.persist===false||c&&c.saves==='own')P.setupKeys=P.setupKeys.filter(function(k){return k.label!=='FILES'}); /* the machine keeps its files its own way (its disk), or the site keeps none */
+  if(!P.keepsFiles)P.setupKeys=P.setupKeys.filter(function(k){return k.label!=='FILES'}); /* the machine keeps its files its own way (its disk), or the site keeps none */
 });
 })(Phosphor);

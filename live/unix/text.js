@@ -1352,7 +1352,8 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
   }
   else if(W.length<(o?1:2)&&!P.profile.perror){P.typeLine('usage: '+P.man.tr.syn);return}
   var TRESC={a:'\u0007',b:'\b',f:'\f',n:'\n',r:'\r',t:'\t',v:'\v'};
-  var CL={alpha:'A-Za-z',digit:'0-9',lower:'a-z',upper:'A-Z',alnum:'0-9A-Za-z',space:' \t',punct:'!-/:-@[-`{-~'};
+  var CL={alpha:'A-Za-z',digit:'0-9',lower:'a-z',upper:'A-Z',alnum:'0-9A-Za-z',space:'\t\n\v\f\r ',blank:'\t ',punct:'!-/:-@[-`{-~',
+    xdigit:'0-9A-Fa-f',cntrl:'\x00-\x1f\x7f',print:' -~',graph:'!-~'}; /* GNU tr's classes, each in the order of its characters' codes (C locale) */
   function span(s){
     if(!gnu){ /* V7's nextc(): \ and one to three octal digits is that byte (\000 ends the string), \ and another character is that
                  character, and only a - as it is makes a range (V7 tr.c; IRIX's tr.c the same) */
@@ -1364,7 +1365,7 @@ cmd('tr','change characters','tr [ -cds ] [ string1 [ string2 ] ]',function(pr){
       }
       return o;
     }
-    if(gnu)s=s.replace(/\[:(\w+):\]/g,function(m,k){return CL[k]||m}).replace(/\\([0-7]{1,3}|.)/g,function(m,x){return /^[0-7]/.test(x)?String.fromCharCode(parseInt(x,8)&255):P.has(TRESC,x)?TRESC[x]:x}); /* GNU's \NNN in octal, \n \t and the rest */
+    if(gnu)s=s.replace(/\[:(\w+):\]/g,function(m,k){return P.has(CL,k)?CL[k]:m}).replace(/\\([0-7]{1,3}|.)/g,function(m,x){return /^[0-7]/.test(x)?String.fromCharCode(parseInt(x,8)&255):P.has(TRESC,x)?TRESC[x]:x}); /* GNU's \NNN in octal, \n \t and the rest */
     return s.replace(/(.)-(.)/g,function(m,x,y){var o='';for(var k=x.charCodeAt(0);k<=y.charCodeAt(0);k++)o+=String.fromCharCode(k);return o});
   }
   var from=span(W[0]||''),to=span(W[1]||''),tr=!d&&W.length>1,sqs=sq?(d||W.length<2?(d?to:from):to):'',sqc=sq&&!d&&W.length<2&&c;
@@ -1679,6 +1680,7 @@ P.command({names:['getopts'],noHelpFlag:true,enabled:function(p){return p.bash},
 P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run:function(a,raw,words){
   var line=words.slice(1).join(' ');
   if(!/\S/.test(line)){P.status(0);return}
+  if(P.evalNest&&!P.evalNest(1))return; /* evals within evals, too deep: the shell's stack runs out */
   var d=P.bourne.dash()&&P.inEval;if(d)P.inEval(1);
   var cpd=/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(|\n/.test(line)||P.keywordAlone(line);
   if(!P.scriptAt()&&!P.bourne.dash()&&!P.inScript())P.evalTyped(P.strLines(line),!cpd); /* at bash's prompt: as the interactive shell reads it */
@@ -1688,6 +1690,7 @@ P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run
     P.runScript(P.strLines(line),undefined,{name:at?at.name:P.bourne.dash()?'sh':'bash',syn:(at?at.name:'bash')+': eval',base:at&&!P.bourne.dash()?at.ln-1:0});}
   else P.exec(line,true);
   if(d)P.queue(function(){P.inEval(-1)},true);
+  if(P.evalNest)P.queue(function(){P.evalNest(-1)},true);
 }});
 /* V7's sh builtins (xec.c) that the other shells here have their own ways of doing or none of: umask, trap, times, exec, and newgrp,
    which sh hands to /bin/newgrp in its own place (SYSLOGIN): that one always ends by starting a new sh */

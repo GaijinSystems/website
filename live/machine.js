@@ -16,7 +16,7 @@ guest files: .profile
 case:      sensitive
 root password: p1green
 backdoor:  ken
-# root may wreck it (rm -r /, a write onto the disk, mkfs), and it then does not come up until restored from tape (wreck.js)
+# root may wreck it (rm -r /, a write onto the disk, mkfs), and it then stays wrecked until SET-UP's reset (wreck.js)
 destroy:   yes
 ls columns: 6 7 tight
 mail notice: You have mail.

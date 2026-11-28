@@ -222,8 +222,8 @@ var SHPAGES={
     break:['leave a loop','break',['causes execution to resume after the end of the nearest enclosing foreach or while. the remaining commands on the current line are executed.']],
     continue:['go on with a loop','continue',['continues execution of the nearest enclosing while or foreach. the rest of the commands on the current line are executed.']]}};
 P.setup(function(){
-  var pr=P.profile,L=pr.bash?SHPAGES.bash:pr.csh?SHPAGES.csh:pr.noUnix||pr.dos?null:SHPAGES.sh;
-  if(L)Object.keys(L).forEach(function(k){
+  var pr=P.profile,L=pr.bash?SHPAGES.bash:pr.csh?SHPAGES.csh:SHPAGES.sh;
+  Object.keys(L).forEach(function(k){
     if(!(P.has(P.cmds,k)||k==='let'&&pr.bash)||P.has(P.man,k))return; /* bash's let is the shell's own, put in later */
     var x=L[k];P.man[k]={names:k,what:x[0],syn:x[1]||k,desc:x[2].map(P.fill),bugs:[]};
   });
@@ -247,7 +247,7 @@ P.command({names:['readonly'],noHelpFlag:true,enabled:function(p){return p.v7||p
     P.v7.ro[W[i]]=true;
   }
 }});
-P.command({names:['export'],noHelpFlag:true,enabled:function(p){return !p.bash&&!p.noUnix&&!p.dos},
+P.command({names:['export'],noHelpFlag:true,enabled:function(p){return !p.bash},
   man:{what:'export variables',syn:'export [ name ... ]',desc:[
     'marks each name for automatic export to the environment of the commands the shell runs. with no name, lists the names so marked.']},
   run:function(a,raw,words){

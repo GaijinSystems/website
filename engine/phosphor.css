@@ -124,7 +124,8 @@ body{
 .line a:hover{text-decoration-style:solid}
 .line a:focus-visible{text-decoration-style:solid;outline:2px solid currentColor;outline-offset:2px}
 .line.row{padding:.16em 0} /* project rows (mail) get 25% more room so the underlines do not crowd */
-.line .rev{background:var(--phos);color:#020603;text-shadow:none} /* reverse video in a line: a terminal driver's own echo (VMS's " Exit ", " Cancel ", " Interrupt ") */
+.line .rev,.fcur,#setup .rev,#setup .su-pick.sel,#setup .su-key.on{background:var(--phos);color:#020603;text-shadow:none} /* reverse video: in a line, a terminal driver's own echo (VMS's " Exit ",
+   " Cancel ", " Interrupt "); a full screen's cursor; SET-UP's head, the chosen item of a list and the key whose page is up */
 .cursor{
   display:inline-block;width:.62em;height:1.02em;margin-left:1px;vertical-align:-.17em;
   background:var(--phos);
@@ -140,7 +141,6 @@ body{
 .edge.l{left:calc(var(--fs)*.45)}
 .edge.r{right:calc(var(--fs)*.45)}
 .edge[hidden]{display:none}
-.fcur{background:var(--phos);color:#020603;text-shadow:none}
 .cursor.mid{margin-left:0;margin-right:-.62em;position:relative;mix-blend-mode:difference} /* over a character typed after it: the block shows it in reverse and takes no room */
 #term.idle .cursor{animation:blink 1.06s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
@@ -200,7 +200,6 @@ html.nosetup .setupkey{visibility:hidden} /* Phosphor.setupButton(false): the bu
   background:radial-gradient(ellipse at 50% 46%,#07130b 0%,#051009 50%,#020603 100%);outline:none;
 }
 #setup .line{white-space:pre-wrap}
-#setup .rev{background:var(--phos);color:#020603;text-shadow:none}
 .su-head{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:2ch;white-space:pre}
 .su-head .su-rom{margin-left:auto}
 .su-mach{display:inline-block;max-width:100%}
@@ -213,7 +212,6 @@ html.nosetup .setupkey{visibility:hidden} /* Phosphor.setupButton(false): the bu
 #setup .su-item:focus-visible,#setup .su-pick:focus-visible{outline:none} /* the selected row is in reverse already */
 #setup .su-item{white-space:pre}
 #setup .su-item u{text-underline-offset:.15em}
-#setup .su-pick.sel{background:var(--phos);color:#020603;text-shadow:none}
 .su-what{color:var(--dim);text-shadow:0 0 6px rgba(var(--dim-rgb),.8)}
 .su-box{border:1px solid var(--phos);box-shadow:0 0 6px rgba(var(--phos-rgb),.5);padding:.6em 1.2em;margin:1em auto;max-width:48ch}
 .su-box .su-pick{text-align:center;margin-top:.3em}
@@ -227,24 +225,26 @@ html.nosetup .setupkey{visibility:hidden} /* Phosphor.setupButton(false): the bu
   color:var(--phos);text-shadow:0 0 6px rgba(var(--phos-rgb),.6);box-shadow:0 0 4px rgba(var(--phos-rgb),.35);
 }
 #setup .su-key .su-lab{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:pre}
-#setup .su-key.on{background:var(--phos);color:#020603;text-shadow:none}
 #setup .su-key:disabled{cursor:default;box-shadow:none;border-color:rgba(var(--dim-rgb),.7)}
 html.lite #setup .su-key,html.lite .su-box{box-shadow:none}
 
 /* ---------- content problems (shown on the glass, see engine/phosphor.js) ---------- */
 .line.warn{color:#ffd166;text-shadow:0 0 6px rgba(255,209,102,.7)}
 
+/* a phone, upright or on its side: the phone's bezel, SET-UP and power in the soft-key row, and SET-UP's keys above it */
+@media (max-width:640px),(pointer:coarse) and (max-height:500px) and (min-width:641px){
+  #bezel{padding:12px 12px 22px;border-radius:16px 16px 22px 22px / 14px 14px 28px 28px}
+  .badge,.controls{display:none}
+  #softkeys .sys{display:inline-block}
+  #setup{padding-bottom:max(calc(var(--fs)*1.9),44px)} /* SET-UP's keys stay above the soft keys */
+}
 @media (max-width:640px){
   /* monitor fills the phone down to a short cable; when the soft keyboard opens,
      --app-h shrinks and the whole rig resizes to sit just above it */
   :root{--sw:calc(100vw - 30px);--sh:clamp(140px,calc(var(--app-h,100dvh) - 128px),900px);--fs:clamp(13px,2.2vw,17px);--cable:77px;--nub:8}
   #stage{justify-content:flex-end;padding-top:calc(8px + env(safe-area-inset-top,0px))}
   #cablewrap{position:relative;inset:auto;width:100%;flex:0 0 var(--cable);margin-top:-4px}
-  #bezel{padding:12px 12px 22px;border-radius:16px 16px 22px 22px / 14px 14px 28px 28px}
   #bezel::after{bottom:-12px;width:28px;height:15px}
-  .badge,.controls{display:none}
-  #softkeys .sys{display:inline-block}
-  #setup{padding-bottom:max(calc(var(--fs)*1.9),44px)} /* SET-UP's keys stay above the soft keys */
   .su-what{display:none} /* too narrow for what each setting is */
   .su-long,.su-rom{display:none} /* and for the header in full: PHOSPHOR-9  SET-UP */
   #setup .su-key{flex:1 1 22%}
@@ -270,10 +270,7 @@ html.fill #stage{padding-top:0;justify-content:flex-start}
   :root{--sw:calc(100vw - 30px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
     --sh:calc(var(--app-h,100dvh) - 50px - env(safe-area-inset-top,0px));--fs:clamp(13px,calc(var(--sh) / 24),17px)}
   #stage{padding-top:calc(8px + env(safe-area-inset-top,0px))}
-  #bezel{padding:12px 12px 22px;border-radius:16px 16px 22px 22px / 14px 14px 28px 28px}
-  #bezel::after,#cablewrap,.badge,.controls{display:none}
-  #softkeys .sys{display:inline-block}
-  #setup{padding-bottom:max(calc(var(--fs)*1.9),44px)}
+  #bezel::after,#cablewrap{display:none}
   html.fill{--sw:calc(100vw - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));--sh:calc(var(--app-h,100dvh) - 34px - env(safe-area-inset-top,0px))}
   html.fill #stage{padding-top:env(safe-area-inset-top,0px)}
 }
