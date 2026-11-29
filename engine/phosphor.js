@@ -759,8 +759,8 @@ function deadline(ms,fired){ /* in a step: what it queues from now on (the progr
   (function arm(left){t=setTimeout(left>2147483647?function(){arm(left-2147483647)}:function(){ /* setTimeout waits 2^31-1 ms (24.8 days) at most: a longer time in parts */
     if(over)return;
     k.dead=true;k.then=function(){fired()};
-    var fg=!fgAt||!fgAt.job||!!fgAt.job.fg; /* still in the foreground: not a job ^Z stopped (or bg sent on); SS.inner is not set in a timer */
-    if(fg)wakeAll();
+    var j=fgAt&&fgAt.job,fg=!j||!!j.fg; /* still in the foreground: not a job ^Z stopped (or bg sent on); SS.inner is not set in a timer */
+    if(!j)wakeAll();else j.wakers.slice().forEach(function(w){w()}); /* a job's own sleepers, wherever it is now (a stopped one's sleep waits for its CONT) */
     PROGS.slice().forEach(function(p){for(var q=p.ks;q;q=q.up)if(q===k){var h=p.S&&p.S.hold,off=!!(h&&h.off);p.end();if(off)SH.ttyGone(h);return}}); /* a full-screen program it started: the signal ends it (ncurses puts the terminal back), and the glass comes back; one ^Z had put aside dies there (timeout sends SIGCONT too), and the shell says its job is gone */
     if(fg&&SS.READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)SS.OPEN=ln} /* what comes next goes on where the cursor was */
   },Math.min(left,2147483647))})(ms);
