@@ -345,6 +345,7 @@ var PH=window.Phosphor={
       var e=m[k];
       if(!e||typeof e!=='object'){PH.early.push('machine "'+k+'" in '+(f||'the catalog')+' is not a {name, year, dir, files} entry: left out');return}
       if(live)e.live=true;
+      if(live&&PH.liveLate){PH.liveLate[k.toLowerCase()]=e;return} /* come after the boot started without it: kept aside, the catalog the running machine was chosen from stays as it is */
       PH.catalog[k.toLowerCase()]=e;
     });
   },
@@ -425,16 +426,18 @@ function probeLive(then){ /* live/live.js: the site's own machine, if it has one
   /* A file that is not there fires error, so the wait is for the file itself, however slow the line. Only a server that never
      answers at all is given up on, after WAIT, and the boot goes on without it; should the file still come after that and bring
      a machine, the page is loaded again, once (the flag in sessionStorage), to start on it */
-  var el=document.createElement('script'),WAIT=30000,RK=PFX+'live-reload',over=false,wait=setTimeout(function(){over=true;then()},WAIT);
-  function flag(v){try{if(v)sessionStorage.setItem(RK,'1');else if(v===false)sessionStorage.removeItem(RK);return !!sessionStorage.getItem(RK)}catch(x){return true}} /* no sessionStorage: as if reloaded already */
+  var el=document.createElement('script'),WAIT=30000,RK=PFX+'live-reload',over=false,wait=setTimeout(function(){over=true;PH.liveLate=Object.create(null);then()},WAIT);
+  function flag(){try{return !!sessionStorage.getItem(RK)}catch(x){return true}} /* no sessionStorage: as if reloaded already */
+  function mark(){try{sessionStorage.setItem(RK,'1');return sessionStorage.getItem(RK)==='1'}catch(x){return false}} /* the flag written and read back: no reload without it, so none can repeat */
+  function unmark(){try{sessionStorage.removeItem(RK)}catch(x){}}
   function fin(e){
     clearTimeout(wait);el.onload=el.onerror=null;
     var ok=!!(e&&e.type==='load'),live=firstWith('live');
     if(over){ /* the boot has started without it */
-      if(ok&&live&&PH.machine!==live&&!(ASKED&&ASKED===PH.machine)&&!flag()){flag(true);location.reload()}
+      if(ok&&Object.keys(PH.liveLate).length&&!(ASKED&&ASKED===PH.machine)&&!flag()&&mark())location.reload();
       return;
     }
-    flag(false);
+    unmark();
     if(ok&&!live)PH.early.push('live/live.js registered no machine (a stray ` or ${ inside it also stops it loading)');
     then();
   }
@@ -756,9 +759,10 @@ function deadline(ms,fired){ /* in a step: what it queues from now on (the progr
   (function arm(left){t=setTimeout(left>2147483647?function(){arm(left-2147483647)}:function(){ /* setTimeout waits 2^31-1 ms (24.8 days) at most: a longer time in parts */
     if(over)return;
     k.dead=true;k.then=function(){fired()};
-    wakeAll();
-    PROGS.slice().forEach(function(p){for(var q=p.ks;q;q=q.up)if(q===k){p.end();return}}); /* a full-screen program it started: the signal ends it (ncurses puts the terminal back), and the glass comes back */
-    if(SS.READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)SS.OPEN=ln} /* what comes next goes on where the cursor was */
+    var fg=false;for(var q=SS.inner&&SS.inner.ks;q;q=q.up)if(q===k){fg=true;break} /* still in the foreground (not stopped by ^Z and put aside) */
+    if(fg)wakeAll();
+    PROGS.slice().forEach(function(p){for(var q=p.ks;q;q=q.up)if(q===k){var off=p.S&&p.S.off;p.end();if(off)SH.ttyGone(p.S);return}}); /* a full-screen program it started: the signal ends it (ncurses puts the terminal back), and the glass comes back; one ^Z had put aside dies there (timeout sends SIGCONT too), and the shell says its job is gone */
+    if(fg&&SS.READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)SS.OPEN=ln} /* what comes next goes on where the cursor was */
   },Math.min(left,2147483647))})(ms);
   return function(){queue(function(){over=true;clearTimeout(t)},2);end()};
 }
@@ -1541,6 +1545,7 @@ function program(make,o){ /* a full-screen program: make(S,done) returns its {fe
     return new Promise(function(fin){
       var V,S,me={ks:ks,end:function(){if(S.onKill)try{S.onKill()}catch(e){console.error(e)}S.close();res()}}; /* S.onKill: what the program has to put right when a signal ends it */
       function res(){var i=PROGS.indexOf(me);if(i>=0)PROGS.splice(i,1);fin()}
+      Object.defineProperty(me,'S',{get:function(){return S}}); /* its screen: deadline asks whether ^Z has put it aside */
       PROGS.push(me); /* while it runs: a deadline (timeout(1)) that started it can end it */
       function crash(e){if(crashed)return;console.error(e);crashed=true;S.close();res()} /* never leave a dead screen up */
       function fit(){if(o.fit)S.fit(o.fit[0],o.fit[1],o)}
@@ -2328,7 +2333,7 @@ var SHDEF={ /* what the terminal takes for what a shell leaves out */
   bashy:function(){return false},V7SH:function(){return false},aliasing:function(){return false},control:function(){return false},
   pipeWait:function(){return false},pipeBroke:function(){return true},ttyWant:function(){return false},
   stopWait:function(){return Promise.resolve()},ttyStop:function(){return Promise.resolve(false)},
-  procGet:function(){return null},procPut:function(){},intTrap:function(){},trapRun:function(){},signal:function(){},tstp:function(){},
+  procGet:function(){return null},procPut:function(){},ttyGone:function(){},intTrap:function(){},trapRun:function(){},signal:function(){},tstp:function(){},
   BSH:[],TRAPSTK:[]};
 /* K: what the shell uses of the terminal (see above). Internal, may change. */
 var K={SS:SS,PH:PH,ST:ST,ENV:ENV,GONE:GONE,ROOT:ROOT,PROFILE:PROFILE,CSHV:CSHV,TH:TH,TELE:TELE,CMDS:CMDS,V7:V7,PATHS:PATHS,
@@ -2619,7 +2624,7 @@ if(KEEP){
    has changed them (or a reset there has cleared them), this one keeps no more, and says so once, at its next prompt */
 var STALE=0; /* 1: changed elsewhere; 2: and said */
 function staleSay(){
-  if(STALE!==1)return;STALE=2;
+  if(STALE!==1||SS.OPEN)return;STALE=2; /* not into a line left open (echo -n): the prompt joins that; the notice waits for the next prompt */
   var d=document.createElement('div');d.className='line dim';
   d.textContent=UP("(this machine's files have been changed in another tab or window. reload to see them: what changes here is no longer kept.)");
   out.appendChild(d);trim(out,240);announce(d.textContent);scrollBottom();
@@ -2636,7 +2641,7 @@ function renderBuf(){ /* the cursor sits where the caret is: arrows back along t
   var t=shownBuf(),at=t.length;
   if(!TELE.on&&t.length===buf.length&&kb.value===buf)at=Math.min(kb.selectionDirection==='backward'?kb.selectionStart:kb.selectionEnd,t.length);
   var a=t.slice(0,at),b=t.slice(at)+OVR.slice(t.length);cursor.classList.toggle('mid',!!b);
-  if(a===SS.bufNode.data&&b===bufTail.data)return; /* as it is already (the keyup after the input that drew it): no layout, no scroll */
+  if(a===SS.bufNode.data&&b===bufTail.data){scrollBottom();return} /* as it is already (the keyup after the input that drew it): nothing to redraw, but a key still brings the glass back to the prompt */
   SS.bufNode.data=a;bufTail.data=b;scrollBottom();
 }
 function zEcho(){ /* ^Z at a read the shell does: the tty echoes it where the typing is and throws away what was typed (n_tty's isig flushes the line); the read goes on */

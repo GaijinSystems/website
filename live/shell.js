@@ -118,7 +118,7 @@ Object.assign(PH,{ /* the shell's part of what commands and machine hooks may us
 });
 function resetSession(){ /* a logout's and the login builtin's: root dropped, the jobs ended, and the session's aliases, variables and history gone with the shell
                             (KEPT emptied: the ( ) or pipe stage it came from does not put the old variables back) */
-  dropRoot();endJobs();KEPT.length=0;PH.aliases=PROFILE.aliases.slice();
+  dropRoot();endJobs();KEPT.length=0;EVALD=0;PH.aliases=PROFILE.aliases.slice();
   Object.keys(ENV).forEach(function(k){delete ENV[k]});Object.assign(ENV,SS.ENV0);
   Object.keys(CSHV).forEach(function(k){delete CSHV[k]});SS.hist=[];SS.hi=0;TH.l=[];TH.i=0;
 }
@@ -1925,9 +1925,9 @@ if(PROFILE.bash)CMDS.let=function(a,raw,words){ /* bash's let: each word an expr
 function braces(s){ /* brace expansion, word by word, outside quotes and `commands`: bash's {a,b} and {1..5} ({a} and {} stay as they are,
                        and no x={a,b} assignment), 4.3BSD csh's {a,b} (sh.glob.c: its {a} is a, and a { with no } is Missing }) */
   if(s.indexOf('{')<0||PROFILE.dos||PROFILE.noUnix||!bashy()&&!SS.CSH)return s;
-  var out='',w=null,j;
+  var out='',w=null,j,LB=braceRoom();
   function flush(){if(w===null)return;if(SS.CSH)w=w.replace(/'[^']*'|"[^"]*"|\\[\s\S]|\$(\w+)(?=\{)/g,function(m,n){return n?'${'+n+'}':m}); /* csh works out $x before its braces: $x{a,b} is the value, then a or b; quoted or escaped text is left as typed */
-    out+=w.indexOf('{')<0||PROFILE.bash&&/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w)||SS.CSH&&/^\{\}?$/.test(w)?w:braceWord(w);w=null}
+    if(w.indexOf('{')<0||PROFILE.bash&&/^[A-Za-z_]\w*(\[[^\]]*\])?\+?=/.test(w)||SS.CSH&&/^\{\}?$/.test(w)){if(SS.CSH)braceLeaf(w,LB);out+=w}else out+=braceWord(w,LB);w=null}
   for(var i=0;i<s.length;i++){
     var c=s.charAt(i);
     if(c==='\\'){w=(w||'')+s.substr(i,2);i++;continue}
@@ -1941,49 +1941,62 @@ function braces(s){ /* brace expansion, word by word, outside quotes and `comman
   return out;
 }
 var BRACEMAX=100000,BRACEBYTES=1048576,BIGMAX=BigInt(BRACEMAX),BIGBYTES=BigInt(BRACEBYTES),I64=BigInt('9223372036854775807'); /* bash: the most words, and bytes, one word's braces may make here (see braceWord); a line much longer is slow to run */
-function braceWord(w){ /* one word's expansions, joined with spaces, or the word as typed when there are too many.
-     csh: sh.glob.c's Gcat gives glob's words NCARGS-4 bytes and GAVSIZ (NCARGS/6) words of room (4.3BSD's NCARGS 20480, IRIX's 10240), else error("Arguments too
-       long."); its braces are expanded in glob, so a word whose braces alone pass that fails as argsBig's would (from 4.3BSD's source): said here as Missing }. is.
+function braceRoom(){ /* the room one line's braces have, all its words together.
+     csh: sh.glob.c's Gcat counts every word of the command against NCARGS-4 bytes and GAVSIZ (NCARGS/6) words (4.3BSD's NCARGS 20480, IRIX's 10240), else
+       error("Arguments too long."); its braces are expanded in glob, so a line whose words pass that fails as argsBig's would (from 4.3BSD's source): said here as Missing }. is.
      bash 5.2: no limit of its own (braces.c), only memory: a sequence of more than INT_MAX-3 steps is left as typed (mkseq), and when the room for one cannot be had,
-       "brace expansion: failed to allocate memory for N elements" and the word as typed. Here a word that would make more than BRACEMAX words or BRACEBYTES bytes gets
-       that message, with how many it would have made; a real bash with this machine's 2 GB would go on to some millions of words before its memory ran out */
-  if(SS.CSH){var nc=B43?20480:10240;return brace1(w,{n:0,b:0,words:Math.floor(nc/6),bytes:nc-4,err:{cshBrace:true,msg:'Arguments too long.'}}).join(' ')}
-  var S=new Map([[w,braceSplit(w)]]),c=braceCount(w,S),over=c[0]>BIGMAX||c[1]>BIGBYTES,R=null; /* S: the word's own split, made once for both */
-  if(!over)try{R=brace1(w,{n:0,b:0,words:BRACEMAX+1,bytes:BRACEBYTES+1,err:{braceBig:true},S:S})}catch(e){if(!e||!e.braceBig)throw e} /* the count is close to brace1's; this stops it if not */
-  if(R)return R.join(' ');
+       "brace expansion: failed to allocate memory for N elements" and the word as typed. Here a line whose braces would make more than BRACEMAX words or BRACEBYTES
+       bytes gets that message for the word that passes it, with how many that word would have made; a real bash with this machine's 2 GB would go on to some millions
+       of words before its memory ran out */
+  if(SS.CSH){var nc=B43?20480:10240;return {n:0,b:0,words:Math.floor(nc/6),bytes:nc-4,err:{cshBrace:true,msg:'Arguments too long.'}}}
+  return {n:BigInt(0),b:BigInt(0)};
+}
+function stackGone(e){return e instanceof RangeError&&/call stack/i.test(e.message)} /* the browser's stack used up (thousands of braces deep) */
+function braceLeaf(w,B){B.n++;B.b+=w.length+1;if(B.n>=B.words||B.b>=B.bytes)throw B.err} /* csh: a word counted against the room */
+function braceWord(w,LB){ /* one word's expansions, joined with spaces, or (bash) the word as typed when the line's would be too many. LB: the line's room (braceRoom) */
+  if(SS.CSH){try{return brace1(w,LB).join(' ')}catch(e){if(stackGone(e))throw LB.err;throw e}} /* thousands of {a,b} in one word: far past the room in any case */
+  var S=new Map(),c,over,R=null;
+  try{c=braceCount(w,S);over=LB.n+c[0]>BIGMAX||LB.b+c[1]>BIGBYTES}catch(e){if(!stackGone(e))throw e;c=[BIGMAX+BigInt(1)];over=true} /* S: the splits, made once for both */
+  if(!over)try{R=brace1(w,{n:Number(LB.n),b:Number(LB.b),words:BRACEMAX+1,bytes:BRACEBYTES+1,err:{braceBig:true},S:S})}catch(e){if(!e||!e.braceBig&&!stackGone(e))throw e} /* the count is close to brace1's; this stops it if not */
+  if(R){LB.n+=c[0];LB.b+=c[1];return R.join(' ')}
   typeLine(bashAt()+'brace expansion: failed to allocate memory for '+String(over?c[0]:BRACEMAX+1)+' elements','err');
   return w;
 }
-function braceSplit(w){ /* the first {...} in w that expands: {pre, alts, post}, or {pre, big: how many, post} for a sequence of more than BRACEMAX words or BRACEBYTES bytes; null: none */
+function braceScan(w){ /* w's {...} groups in the order their { comes, in one pass: o, e (its } or -1: none), the commas at its own level, and whether a { is inside */
+  var G=[],st=[];
   for(var i=0,j;i<w.length;i++){
     var c=w.charAt(i);
     if(c==='\\'){i++;continue}
     if((j=quoteEnd(w,i))>=0){i=j;continue}
-    if(c==='$'&&w.charAt(i+1)==='{'){for(j=i+2;j<w.length&&w.charAt(j)!=='}';j++);i=j;continue} /* ${name} is no brace */
-    if(c!=='{')continue;
-    var alts=[],start=i+1,d=0,end=-1;
-    for(j=i+1;j<w.length;j++){
-      var x=w.charAt(j),k;
-      if(x==='\\'){j++;continue}
-      if((k=quoteEnd(w,j))>=0){j=k;continue}
-      if(x==='{')d++;
-      else if(x==='}'){if(!d){end=j;break}d--}
-      else if(x===','&&!d){alts.push(w.slice(start,j));start=j+1}
-    }
-    if(end<0){if(SS.CSH)throw {cshBrace:true};continue}
-    alts.push(w.slice(start,end));
+    if(c==='$'&&w.charAt(i+1)==='{'&&!st.length){for(j=i+2;j<w.length&&w.charAt(j)!=='}';j++);i=j;continue} /* ${name} is no brace */
+    if(c==='{'){if(st.length)st[st.length-1].nest=true;var g={o:i,e:-1,commas:[],nest:false};G.push(g);st.push(g);continue}
+    if(c==='}'&&st.length){st.pop().e=i;continue}
+    if(c===','&&st.length)st[st.length-1].commas.push(i);
+  }
+  return G;
+}
+function braceSplit(w){ /* the first {...} in w that expands: {pre, alts, post}, or {pre, big: how many, post} for a sequence of more than BRACEMAX words or BRACEBYTES bytes; null: none */
+  var G=braceScan(w);
+  for(var gi=0;gi<G.length;gi++){
+    var g=G[gi];
+    if(g.e<0){if(SS.CSH)throw {cshBrace:true};continue}
+    var alts=[],start=g.o+1;
+    g.commas.forEach(function(k){alts.push(w.slice(start,k));start=k+1});
+    alts.push(w.slice(start,g.e));
     var seq=false;
-    if(alts.length<2&&PROFILE.bash){var q=seqOf(alts[0],BRACEMAX,BRACEBYTES);if(q===null)continue;if(typeof q==='number')return {pre:w.slice(0,i),big:q,post:w.slice(end+1)};alts=q;seq=true}
-    return {pre:w.slice(0,i),alts:alts,post:w.slice(end+1),seq:seq};
+    if(alts.length<2&&PROFILE.bash){if(g.nest)continue;var q=seqOf(alts[0],BRACEMAX,BRACEBYTES);if(q===null)continue;if(typeof q==='number')return {pre:w.slice(0,g.o),big:q,post:w.slice(g.e+1)};alts=q;seq=true} /* a sequence has no braces inside */
+    return {pre:w.slice(0,g.o),alts:alts,post:w.slice(g.e+1),seq:seq};
   }
   return null;
 }
-function brace1(w,B){ /* one word's expansions, in order. B: the room for them, {n, b: the words and bytes so far, words, bytes: the most, err: what is thrown when they pass it, S: splits made already} */
+function brace1(w,B,pl){ /* one word's expansions, in order. B: the room for them, {n, b: the words and bytes so far, words, bytes: the most, err: what is thrown when they pass it, S: splits made already}; pl: how long what will go before them is */
+  pl=pl||0;
   var s=B.S&&B.S.has(w)?B.S.get(w):braceSplit(w);
-  if(!s){B.n++;B.b+=w.length+1;if(B.n>=B.words||B.b>=B.bytes)throw B.err;return [w]}
+  if(B.S&&!B.S.has(w))B.S.set(w,s);
+  if(!s){B.n++;B.b+=pl+w.length+1;if(B.n>=B.words||B.b>=B.bytes)throw B.err;return [w]}
   if(s.big!==undefined)throw B.err; /* a guard: braceCount has already refused such a word */
   var R=[];
-  s.alts.forEach(function(a){brace1(s.pre+a+s.post,B).forEach(function(x){R.push(x)})});
+  s.alts.forEach(function(a){brace1(a+s.post,B,pl+s.pre.length).forEach(function(x){R.push(s.pre+x)})}); /* what comes before is kept as typed (bash's preamble: {1..{3..5}} is {1..3} {1..4} {1..5}) */
   return R;
 }
 function braceCount(w,S){ /* bash: [words, bytes] (BigInts) w's braces make, without making them: what comes before the first brace that expands does not change how many
@@ -1992,6 +2005,7 @@ function braceCount(w,S){ /* bash: [words, bytes] (BigInts) w's braces make, wit
   function c(w){
     var r=memo.get(w);if(r)return r;
     var s=S&&S.has(w)?S.get(w):braceSplit(w),L,n,b;
+    if(S&&!S.has(w))S.set(w,s);
     if(!s)r=[I,BigInt(w.length+1)];
     else if(s.big!==undefined){L=c(s.post);r=[BigInt(s.big)*L[0],BigInt(BRACEBYTES+1)]} /* too many already, or too long */
     else if(s.seq){L=c(s.post);n=BigInt(s.alts.length);b=0;s.alts.forEach(function(a){b+=a.length});r=[n*L[0],(BigInt(b)+n*BigInt(s.pre.length))*L[0]+n*L[1]]} /* its words have no braces of their own */
@@ -2452,6 +2466,7 @@ function resumeJob(job,go){ /* fg, bg, SIGCONT; go false: it was killed */
   job.resume.splice(0).forEach(function(r){r(go)});
 }
 function killJob(job,n){job.dead=true;job.sig=n;job.state='Killed';job.code=128+n;ended(job)}
+function ttyGone(h){TABLE.forEach(function(j){if(!j.over&&j.tty===h){j.tty=null;killJob(j,SIG.TERM)}})} /* a screen ^Z had put aside, ended by a signal (timeout's SIGTERM, with the SIGCONT it sends): its job is gone */
 function stopWait(job){return new Promise(function(r){job.resume.push(r)})}
 function stopSelf(sig){ /* a program that stops itself (kill(getpid(), SIGSTOP), raise(SIGTSTP) left to the default): in the foreground as at a ^Z, but with its own signal
                           and no ^Z echoed; in a background job, that job stops (unverified (source): csh's pjwait and IRIX's signal.h; qemu-irix has no job control) */
@@ -4517,7 +4532,7 @@ return { /* what the terminal calls of the shell */
   pipeBroke:pipeBroke,BSH:BSH,shTop:shTop,psubGone:psubGone,shellPrompt:shellPrompt,bashAt:bashAt,ttyWant:ttyWant,
   capture:capture,execLine:execLine,nextPrompt:nextPrompt,login:login,setRoot:setRoot,loginPrompt:loginPrompt,run:run,
   aliasing:aliasing,intTrap:intTrap,TRAPSTK:TRAPSTK,trapRun:trapRun,signal:signal,control:control,tstp:tstp,
-  runScript:runScript,bashy:bashy,V7SH:V7SH
+  runScript:runScript,bashy:bashy,V7SH:V7SH,ttyGone:ttyGone
 };
 }
 

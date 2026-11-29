@@ -7,7 +7,7 @@ Phosphor.setup(function(P){
   var C='mail',term=document.getElementById('term'),out=document.getElementById('out'),kb=document.getElementById('kb'),i=0,line=null,mine=false,theirs=false,held=false;
   var W=P.wreck,start=W.boot,resume=W.resume;
   W.boot=function(){held=!!(start&&start());return held};
-  W.resume=function(pick){held=false;return resume(pick)};
+  W.resume=function(pick){held=false;var r=resume(pick);setTimeout(ready,100);return r}; /* a kernel booted by hand at ": ": the first prompt may come after all */
   function send(e){mine=true;kb.dispatchEvent(e);mine=false}
   function typed(v){kb.value=v;send(new Event('input',{bubbles:true}))} /* v in the line, as if typed */
   function enter(){send(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))}
@@ -24,7 +24,7 @@ Phosphor.setup(function(P){
   watch(true);
   function up(){return !theirs&&idle()&&out.lastElementChild===line} /* still that first prompt, untouched */
   function key(){
-    if(!up()||kb.value.toLowerCase()!==C.slice(0,i))return;
+    if(!up()||kb.value.toLowerCase()!==C.slice(0,i)){off();return}
     if(i<C.length){typed(C.slice(0,++i));setTimeout(key,110);return}
     setTimeout(function(){if(up()&&kb.value.toLowerCase()===C){enter();i=0;setTimeout(leave,300)}},300);
   }
@@ -34,9 +34,10 @@ Phosphor.setup(function(P){
   function leave(){
     if(theirs)return;
     var on=idle(),t=tail();
-    if(on&&/\$\s*$/.test(t))return; /* no letter: mail said so and the shell is back */
+    if(on&&/\$\s*$/.test(t)){off();return} /* no letter: mail said so and the shell is back */
     if(!on||!/\?\s*$/.test(t)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
     setTimeout(function(){if(!theirs&&!kb.value&&idle())enter();off()},600);
   }
-  (function ready(){if(P.presented){off();return}if(theirs)return;if(held||!idle()){setTimeout(ready,100);return}line=out.lastElementChild;setTimeout(key,700)})();
+  function ready(){if(P.presented||held){off();return}if(theirs)return;if(!idle()){setTimeout(ready,100);return}watch(true);line=out.lastElementChild;setTimeout(key,700)} /* held: a wrecked start has the terminal and stays down; a kernel booted by hand calls this again */
+  ready();
 });

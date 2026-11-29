@@ -117,7 +117,7 @@ function keyFor(b){ /* where a binary's bytes are kept: by what they are */
 function isBinary(b){for(var i=0;i<b.length;i++){var c=b[i];if(c===0||c>127)return true}return false}
 function store(n,b){ /* the file now holds b */
   var path=P.pathOf(n),there=P.find(path,true)===n,tmp=path==='/tmp'||path.indexOf('/tmp/')===0;
-  n.date=P.now();
+  n.date=P.now();if(path==='/etc/passwd')PWR=null; /* the next lookup reads it as written */
   if(isBinary(b)){
     var k=keyFor(b);
     MEM[k]=b;

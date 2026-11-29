@@ -40,12 +40,14 @@ var AKEY='v7-aout/';
 function isKey(k){return typeof k==='string'&&k.indexOf(AKEY)===0} /* a key this machine's binaries are kept under */
 function ours(n){return n&&n.type==='f'&&isKey(n.store)&&n.body==null}
 function bytesOf(s){var b=new Uint8Array(s.length);for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i)&255;return b}
-function files(f){ /* f(n) for each file in the tree: each folder once, 40 deep at most */
-  var seen=new Set();
-  (function walk(d,depth){
-    if(depth>40||seen.has(d))return;seen.add(d);
-    Object.keys(d.kids).forEach(function(k){var n=d.kids[k];if(n.type==='d'&&n.kids&&n!==d)walk(n,depth+1);else if(n.type==='f')f(n)});
-  })(P.root,0);
+function files(f){ /* f(n) for each file in the tree, however deep (a list, not recursion); each folder once */
+  var seen=new Set(),todo=[P.root];
+  while(todo.length){
+    var d=todo.pop();if(seen.has(d))continue;seen.add(d);
+    var K=Object.keys(d.kids),sub=[];
+    K.forEach(function(k){var n=d.kids[k];if(n.type==='d'&&n.kids&&n!==d)sub.push(n);else if(n.type==='f')f(n)});
+    for(var i=sub.length-1;i>=0;i--)todo.push(sub[i]);
+  }
 }
 P.v7store={AKEY:AKEY,isKey:isKey,ours:ours,bytesOf:bytesOf,files:files}; /* for aout.js */
 function mark(){files(function(n){if(ours(n)){n.prog='a.out';if(typeof n.raw!=='string'){var s=P.saved(n.store);if(typeof s==='string')n.raw=atob(s)}}})}

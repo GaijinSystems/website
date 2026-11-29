@@ -1682,6 +1682,7 @@ P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run
   if(!/\S/.test(line)){P.status(0);return}
   if(!P.evalNest(1))return; /* evals within evals, too deep: the shell's stack runs out */
   var d=P.bourne.dash()&&P.inEval;if(d)P.inEval(1);
+  try{
   var cpd=/(^|[;&|({]\s*|\n)(for|while|until|if|case)\s/.test(line)||/\$\(|\n/.test(line)||P.keywordAlone(line);
   if(!P.scriptAt()&&!P.bourne.dash()&&!P.inScript())P.evalTyped(P.strLines(line),!cpd); /* at bash's prompt: as the interactive shell reads it */
   else if(cpd){ /* a compound command, a $( ), lines, or a reserved word where a command starts (eval fi): read as the shell reads a script.
@@ -1689,8 +1690,10 @@ P.command({names:['eval'],noHelpFlag:true,enabled:function(p){return p.bash},run
     var at=P.scriptAt();
     P.runScript(P.strLines(line),undefined,{name:at?at.name:P.bourne.dash()?'sh':'bash',syn:(at?at.name:'bash')+': eval',base:at&&!P.bourne.dash()?at.ln-1:0});}
   else P.exec(line,true);
-  if(d)P.queue(function(){P.inEval(-1)},true);
-  P.queue(function(){P.evalNest(-1)},true);
+  }finally{ /* the counts come back down whatever happens: even when its job is killed meanwhile */
+    if(d)P.queue(function(){P.inEval(-1)},2);
+    P.queue(function(){P.evalNest(-1)},2);
+  }
 }});
 /* V7's sh builtins (xec.c) that the other shells here have their own ways of doing or none of: umask, trap, times, exec, and newgrp,
    which sh hands to /bin/newgrp in its own place (SYSLOGIN): that one always ends by starting a new sh */
