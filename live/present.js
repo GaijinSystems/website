@@ -53,10 +53,30 @@ Phosphor.poweron(function(S){
     return R;
   }
   function plain(t){return String(t).replace(/[\u0001-\u0004]/g,'')}
-  function line(it,C){
-    var d=document.createElement('div');d.className='line'+(it.cls?' '+it.cls:'')+(it.row?' row':'');
+  function wrap(t,C){ /* t's text (with its \1 \2 struck marks) as lines of C letters at most, broken at spaces (a word longer cut), the marks kept on each */
+    var A=[],s=false,i,k;
+    for(i=0;i<t.length;i++){var c=t.charAt(i);if(c==='\u0001')s=true;else if(c==='\u0002')s=false;else A.push([c,s])}
+    var T=A.map(function(a){return a[0]}).join(''),R=[];
+    i=0;
+    while(i<T.length){
+      if(T.length-i<=C){R.push([i,T.length]);break}
+      var j=T.lastIndexOf(' ',i+C),end=j>i?j:i+C,next=end;
+      while(end>i&&T.charAt(end-1)===' ')end--;
+      R.push([i,end]);
+      for(i=next;i<T.length&&T.charAt(i)===' ';)i++;
+    }
+    return R.map(function(r){var o='';s=false;for(k=r[0];k<r[1];k++){if(A[k][1]!==s){o+=s?'\u0002':'\u0001';s=A[k][1]}o+=A[k][0]}return s?o+'\u0002':o});
+  }
+  function line(it,C){ /* a line's div; a centred one wider than the glass: a div for each of its lines, each centred */
     var over=Math.max(0,plain(it.t).length-C); /* a row too wide for the glass: its gap shrinks, down to 2, as the letter's does */
     var t=it.t.replace(/\u0003([^\u0004]*)\u0004?/,function(m,g){return (g.charAt(0)||' ').repeat(Math.max(2,g.length-over))});
+    if(!it.mid||plain(t).length<=C)return part(it,t,C);
+    var F=document.createDocumentFragment();
+    wrap(t,C).forEach(function(w){F.appendChild(part(it,w,C))});
+    return F;
+  }
+  function part(it,t,C){
+    var d=document.createElement('div');d.className='line'+(it.cls?' '+it.cls:'')+(it.row?' row':'');
     var pad=it.mid?Math.max(0,Math.floor((C-plain(t).length)/2)):0;
     if(pad)d.appendChild(document.createTextNode(' '.repeat(pad)));
     var host=d;
@@ -95,10 +115,11 @@ Phosphor.poweron(function(S){
   /* the bottom line comes out a letter at a time, as the glass types (spaces quicker), 1.7 s after the screen is up:
      the letters not yet out are there but unseen, so the line keeps its place. Reduced motion: all at once */
   function hide(el,n){ /* shows the first n letters of el's text (the centring spaces before it not counted), hides the rest; gives the count of all */
-    var w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),T=[],t,c=0,lead=true;
+    var w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),T=[],t,c=0,lead=true,ln=null;
     while((t=w.nextNode()))T.push(t);
     T.forEach(function(t){
-      var s=t.nodeValue,cut=s.length;
+      var s=t.nodeValue,cut=s.length,l=t.parentNode.closest('.line');
+      if(l!==ln){ln=l;lead=true} /* each of a wrapped line's lines has its own centring spaces */
       for(var i=0;i<s.length;i++){if(lead&&s.charAt(i)===' ')continue;lead=false;if(c>=n&&cut===s.length)cut=i;c++}
       if(cut<s.length){var h=document.createElement('span');h.style.visibility='hidden';h.textContent=s.slice(cut);t.nodeValue=s.slice(0,cut);t.parentNode.insertBefore(h,t.nextSibling)}
     });
