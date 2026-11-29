@@ -1943,7 +1943,7 @@ function braces(s){ /* brace expansion, word by word, outside quotes and `comman
 var BRACEMAX=100000,BRACEBYTES=1048576,BIGMAX=BigInt(BRACEMAX),BIGBYTES=BigInt(BRACEBYTES),I64=BigInt('9223372036854775807'); /* bash: the most words, and bytes, one word's braces may make here (see braceWord); a line much longer is slow to run */
 function braceRoom(){ /* the room one line's braces have, all its words together.
      csh: sh.glob.c's Gcat counts every word of the command against NCARGS-4 bytes and GAVSIZ (NCARGS/6) words (4.3BSD's NCARGS 20480, IRIX's 10240), else
-       error("Arguments too long."); its braces are expanded in glob, so a line whose words pass that fails as argsBig's would (from 4.3BSD's source): said here as Missing }. is.
+       error("Arguments too long."); its braces are expanded in glob, so a line whose words pass that fails as argsBig's would (from 4.3BSD's source): reported here the way "Missing }." is.
      bash 5.2: no limit of its own (braces.c), only memory: a sequence of more than INT_MAX-3 steps is left as typed (mkseq), and when the room for one cannot be had,
        "brace expansion: failed to allocate memory for N elements" and the word as typed. Here a line whose braces would make more than BRACEMAX words or BRACEBYTES
        bytes gets that message for the word that passes it, with how many that word would have made; a real bash with this machine's 2 GB would go on to some millions
