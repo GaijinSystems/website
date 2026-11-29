@@ -755,13 +755,13 @@ function deadline(ms,fired){ /* in a step: what it queues from now on (the progr
                                     a sleep or a read it is in ends, and the rest of its steps do not run; fired() then says what the status is.
                                     Call what this returns once it is all queued. Not in a background job or a pipeline's own queue: there it runs on */
   if(SS.ASIDE||!SS.inner)return function(){};
-  var end=ksOpen(),k=SS.inner.ks,over=false,t;
+  var end=ksOpen(),k=SS.inner.ks,over=false,t,fgAt=SS.FGP; /* fgAt: the foreground pipeline it runs in, if any: ^Z puts that aside */
   (function arm(left){t=setTimeout(left>2147483647?function(){arm(left-2147483647)}:function(){ /* setTimeout waits 2^31-1 ms (24.8 days) at most: a longer time in parts */
     if(over)return;
     k.dead=true;k.then=function(){fired()};
-    var fg=false;for(var q=SS.inner&&SS.inner.ks;q;q=q.up)if(q===k){fg=true;break} /* still in the foreground (not stopped by ^Z and put aside) */
+    var fg=!fgAt||!fgAt.job||!!fgAt.job.fg; /* still in the foreground: not a job ^Z stopped (or bg sent on); SS.inner is not set in a timer */
     if(fg)wakeAll();
-    PROGS.slice().forEach(function(p){for(var q=p.ks;q;q=q.up)if(q===k){var off=p.S&&p.S.off;p.end();if(off)SH.ttyGone(p.S);return}}); /* a full-screen program it started: the signal ends it (ncurses puts the terminal back), and the glass comes back; one ^Z had put aside dies there (timeout sends SIGCONT too), and the shell says its job is gone */
+    PROGS.slice().forEach(function(p){for(var q=p.ks;q;q=q.up)if(q===k){var h=p.S&&p.S.hold,off=!!(h&&h.off);p.end();if(off)SH.ttyGone(h);return}}); /* a full-screen program it started: the signal ends it (ncurses puts the terminal back), and the glass comes back; one ^Z had put aside dies there (timeout sends SIGCONT too), and the shell says its job is gone */
     if(fg&&SS.READ){var ln=cursor.parentNode;finishRead(null);if(ln&&ln===out.lastElementChild)SS.OPEN=ln} /* what comes next goes on where the cursor was */
   },Math.min(left,2147483647))})(ms);
   return function(){queue(function(){over=true;clearTimeout(t)},2);end()};
@@ -1387,6 +1387,7 @@ function fullscreen(keys,onResize,redraw){ /* redraw: draws it again as it is (t
   h.kill=function(){S.close()};h.out=true;
   redraw=redraw||onResize;
   var said='',T=[],S={
+    hold:h, /* its hold on the terminal: off while ^Z has put it aside (the shell's job keeps it as its tty) */
     rows:24,cols:80,
     pan:function(want,max,cx){ /* the first column shown of content wider than the glass: want (where the program follows the cursor)
       unless the visitor has dragged the view aside. max: the furthest it goes; cx: the cursor's column in the content, -1 if not in it */

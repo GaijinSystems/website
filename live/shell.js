@@ -1947,7 +1947,8 @@ function braceRoom(){ /* the room one line's braces have, all its words together
      bash 5.2: no limit of its own (braces.c), only memory: a sequence of more than INT_MAX-3 steps is left as typed (mkseq), and when the room for one cannot be had,
        "brace expansion: failed to allocate memory for N elements" and the word as typed. Here a line whose braces would make more than BRACEMAX words or BRACEBYTES
        bytes gets that message for the word that passes it, with how many that word would have made; a real bash with this machine's 2 GB would go on to some millions
-       of words before its memory ran out */
+       of words before its memory ran out. The room is the segment's (one braces() call): commands joined by | && || in one segment share it,
+       where real csh counts each command's own argv, and double-quoted words dblEnd takes are not counted; this only shows near the limit */
   if(SS.CSH){var nc=B43?20480:10240;return {n:0,b:0,words:Math.floor(nc/6),bytes:nc-4,err:{cshBrace:true,msg:'Arguments too long.'}}}
   return {n:BigInt(0),b:BigInt(0)};
 }
@@ -1968,7 +1969,7 @@ function braceScan(w){ /* w's {...} groups in the order their { comes, in one pa
     var c=w.charAt(i);
     if(c==='\\'){i++;continue}
     if((j=quoteEnd(w,i))>=0){i=j;continue}
-    if(c==='$'&&w.charAt(i+1)==='{'&&!st.length){for(j=i+2;j<w.length&&w.charAt(j)!=='}';j++);i=j;continue} /* ${name} is no brace */
+    if(c==='$'&&w.charAt(i+1)==='{'){for(j=i+2;j<w.length&&w.charAt(j)!=='}';j++);i=j;continue} /* ${name} is no brace, at any depth (bash's brace_gobbler) */
     if(c==='{'){if(st.length)st[st.length-1].nest=true;var g={o:i,e:-1,commas:[],nest:false};G.push(g);st.push(g);continue}
     if(c==='}'&&st.length){st.pop().e=i;continue}
     if(c===','&&st.length)st[st.length-1].commas.push(i);

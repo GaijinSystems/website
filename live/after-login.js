@@ -38,6 +38,6 @@ Phosphor.setup(function(P){
     if(!on||!/\?\s*$/.test(t)){setTimeout(leave,100);return} /* still printing it, at the teletype's speed */
     setTimeout(function(){if(!theirs&&!kb.value&&idle())enter();off()},600);
   }
-  function ready(){if(P.presented||held){off();return}if(theirs)return;if(!idle()){setTimeout(ready,100);return}watch(true);line=out.lastElementChild;setTimeout(key,700)} /* held: a wrecked start has the terminal and stays down; a kernel booted by hand calls this again */
+  function ready(){if(P.presented){off();return}if(held||theirs)return;if(!idle()){setTimeout(ready,100);return}watch(true);line=out.lastElementChild;setTimeout(key,700)} /* held: a wrecked start has the terminal: no polling, but keys typed at its ": " still count as theirs; W.resume calls ready() again */
   ready();
 });
